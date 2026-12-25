@@ -114,18 +114,15 @@ Some feeds and XHTML documents start with a `<!DOCTYPE`, or use HTML entities su
 Both throw `XmlParseError`. They are harmless inside a CDATA section. If you must read such input, choose one:
 
 - Treat the document as unreadable, as you do with other malformed input.
-- Replace the unsupported parts before parsing. This removes a declaration if only whitespace and the XML declaration
-  precede it and it has no square or angle brackets inside, as in an internal subset (`[...]`). It also replaces
-  `&nbsp;`, except in CDATA sections and comments:
+- Remove the declaration before parsing. This example does so if only whitespace and the XML declaration precede it and
+  it has no square or angle brackets inside, as in an internal subset (`[...]`):
 
   ```ts
-  const input = xml
-    .replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1')
-    .replaceAll(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|&nbsp;/g, (match) =>
-      match === '&nbsp;' ? '&#160;' : match
-    );
+  const input = xml.replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1');
   ```
 
+- Replace the entities you expect before parsing, as in `xml.replaceAll('&nbsp;', '&#160;')`. This also changes CDATA
+  sections, comments, and processing instructions, so do it only if they hold HTML or nothing you need literally.
 - Use fast-xml-parser for everything else, such as a comment before the declaration, internal subsets, and many HTML
   entities, or an HTML parser for HTML.
 
