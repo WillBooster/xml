@@ -161,9 +161,8 @@ function writeDeclaration(declaration: XmlDeclaration): string {
 
 function escape(text: string, unsafe: RegExp, special: RegExp): string {
   assertString(text);
-  if (!unsafe.test(text)) return text;
-  // What precedes the first match, which can be megabytes, needs no slower inspection.
   const index = text.search(unsafe);
+  if (index === -1) return text;
   const rest = text.slice(index);
   assertCharacters(rest);
   const escapedRest = rest.replaceAll(special, (character) => ESCAPES[character] as string);
