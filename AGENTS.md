@@ -50,3 +50,7 @@ This package parses XML into an order-preserving tree and stringifies it. Keep t
 - Parsing takes time linear in the input size.
 - Malformed input throws an error with its position instead of being guessed at.
 - Document type declarations are rejected, so entity expansion and external entities are impossible.
+- Elements nested more than 1000 levels deep are rejected when reading and writing.
+- What `stringify` writes, `parse` reads as an equal tree, except that empty texts disappear and adjacent texts become one. Anything else that XML cannot represent throws.
+
+Judge a difference from fast-xml-parser by the XML 1.0 (Fifth Edition) specification, not by its behavior. Do not add namespace processing, character encodings, HTML entities, leniency options, streaming, or pretty-printing. Do not copy or translate code from other XML libraries. Never commit the W3C test suite that `bun run test/ci-setup` downloads: its terms forbid it.

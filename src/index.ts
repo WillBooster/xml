@@ -1,2 +1,13 @@
-// oxlint-disable-next-line unicorn/require-module-specifiers -- Keep an importable package entry point while the public API is empty.
-export {};
+export { XmlParseError, parse } from './parse.js';
+export { stringify } from './stringify.js';
+export { findChild, findChildren, findDescendants, getText } from './traverse.js';
+export type {
+  XmlCdata,
+  XmlComment,
+  XmlDeclaration,
+  XmlDocument,
+  XmlElement,
+  XmlNode,
+  XmlProcessingInstruction,
+  XmlText,
+} from './tree.js';
