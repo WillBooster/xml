@@ -48,6 +48,7 @@ This package parses XML into an order-preserving tree and stringifies it. Keep t
 - No runtime dependencies, and only a few devDependencies: the package exists to reduce npm supply-chain risk.
 - Only standard ECMAScript APIs, so that it runs in Node.js, Bun, browsers, and Cloudflare Workers.
 - Parsing takes time linear in the input size.
+- The tree takes little memory and never holds slices of a large input, which would keep all of it in memory. Verify a change to `src/parse.ts` or `src/stringify.ts` in both Node.js and Bun, since what is fast or small in one can be slow or large in the other.
 - Malformed input throws an error with its position instead of being guessed at.
 - Document type declarations are rejected, so entity expansion and external entities are impossible.
 - Elements nested more than 1000 levels deep are rejected when reading and writing.

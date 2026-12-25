@@ -35,44 +35,55 @@ export function stringify(tree: XmlDocument | XmlElement): string {
   return new Writer().write(tree);
 }
 
+const MAX_PIECES = 1024;
+
 class Writer {
   private output = '';
+  /** Joined in batches, since a string built from many small additions takes many times the memory of its characters. */
+  private pieces: string[] = [];
   private readonly validNames = new Set<string>();
 
   write(tree: XmlDocument | XmlElement): string {
     if (tree.type === 'element') {
       this.writeNode(tree, 1);
-      return this.output;
+      return this.flush();
     }
 
     const rootCount = tree.children.filter(({ type }) => type === 'element').length;
     if (rootCount !== 1) throw new TypeError(`A document must have one root element, but there are ${rootCount}.`);
-    if (tree.declaration) this.output = writeDeclaration(tree.declaration);
+    if (tree.declaration) this.pieces.push(writeDeclaration(tree.declaration));
     for (const node of tree.children as XmlNode[]) {
       if (node.type === 'cdata' || (node.type === 'text' && /[^\t\n ]/.test(node.value))) {
         throw new TypeError('Only whitespace, comments, and processing instructions can surround the root element.');
       }
       this.writeNode(node, 1);
     }
+    return this.flush();
+  }
+
+  private flush(): string {
+    this.output += this.pieces.join('');
+    this.pieces = [];
     return this.output;
   }
 
   private writeNode(node: XmlNode, depth: number): void {
+    if (this.pieces.length > MAX_PIECES) this.flush();
     switch (node.type) {
       case 'element': {
         this.writeElement(node, depth);
         break;
       }
       case 'text': {
-        this.output += UNSAFE_IN_TEXT.test(node.value) ? escape(node.value, SPECIAL_IN_TEXT) : node.value;
+        this.pieces.push(escape(node.value, UNSAFE_IN_TEXT, SPECIAL_IN_TEXT));
         break;
       }
       case 'cdata': {
-        this.output += `<![CDATA[${assertVerbatim(node.value, /\]\]>/, 'a CDATA section')}]]>`;
+        this.pieces.push(`<![CDATA[${assertVerbatim(node.value, /\]\]>/, 'a CDATA section')}]]>`);
         break;
       }
       case 'comment': {
-        this.output += `<!--${assertVerbatim(node.value, /--|-$/, 'a comment')}-->`;
+        this.pieces.push(`<!--${assertVerbatim(node.value, /--|-$/, 'a comment')}-->`);
         break;
       }
       case 'processing-instruction': {
@@ -81,7 +92,7 @@ class Writer {
           throw new TypeError('The processing instruction target "xml" is reserved. Set `declaration` instead.');
         }
         const data = assertVerbatim(node.data, /^[\t\n ]|\?>/, 'a processing instruction');
-        this.output += `<?${node.target}${data && ' '}${data}?>`;
+        this.pieces.push(`<?${node.target}${data && ' '}${data}?>`);
         break;
       }
       default: {
@@ -93,24 +104,25 @@ class Writer {
   private writeElement({ attributes, children, name }: XmlElement, depth: number): void {
     if (depth > MAX_DEPTH) throw new TypeError(`Elements are nested more than ${MAX_DEPTH} levels deep.`);
     this.assertName(name);
-    this.output += `<${name}`;
+    this.pieces.push('<', name);
     for (const attributeName of Object.keys(attributes)) {
       this.assertName(attributeName);
-      const value = attributes[attributeName] as string;
-      this.output += ` ${attributeName}="${UNSAFE_IN_ATTRIBUTE.test(value) ? escape(value, SPECIAL_IN_ATTRIBUTE) : value}"`;
+      const value = escape(attributes[attributeName] as string, UNSAFE_IN_ATTRIBUTE, SPECIAL_IN_ATTRIBUTE);
+      this.pieces.push(' ', attributeName, '="', value, '"');
     }
 
     if (children.every((child) => child.type === 'text' && child.value === '')) {
-      this.output += '/>';
+      this.pieces.push('/>');
       return;
     }
-    this.output += '>';
+    this.pieces.push('>');
     for (const child of children) this.writeNode(child, depth + 1);
-    this.output += `</${name}>`;
+    this.pieces.push('</', name, '>');
   }
 
   private assertName(name: string): void {
     if (this.validNames.has(name)) return;
+    assertString(name);
     if (!WHOLE_NAME.test(name)) throw new TypeError(`${JSON.stringify(name)} is not an XML name.`);
     this.validNames.add(name);
   }
@@ -129,13 +141,16 @@ function writeDeclaration(declaration: XmlDeclaration): string {
   return `${output}?>`;
 }
 
-function escape(text: string, special: RegExp): string {
+function escape(text: string, unsafe: RegExp, special: RegExp): string {
+  assertString(text);
+  if (!unsafe.test(text)) return text;
   assertCharacters(text);
   return text.replaceAll(special, (character) => ESCAPES[character] as string);
 }
 
 /** Nothing can be escaped in such a place, so what cannot be written as it is cannot be written at all. */
 function assertVerbatim(text: string, forbidden: RegExp, place: string): string {
+  assertString(text);
   assertCharacters(text);
   const match = /\r/.exec(text) ?? forbidden.exec(text);
   if (match) throw new TypeError(`XML cannot represent ${JSON.stringify(match[0])} at this position of ${place}.`);
@@ -145,4 +160,9 @@ function assertVerbatim(text: string, forbidden: RegExp, place: string): string 
 function assertCharacters(text: string): void {
   const index = findForbiddenCharacter(text);
   if (index !== -1) throw new TypeError(`The character ${describeCharacter(text, index)} is not allowed in XML.`);
+}
+
+/** Patterns and joins would take a missing value for the text `undefined`, and types let `attributes` hold one. */
+function assertString(value: string): void {
+  if (typeof value !== 'string') throw new TypeError(`Expected a string but found ${String(value)}.`);
 }

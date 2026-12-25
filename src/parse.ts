@@ -348,6 +348,8 @@ class Parser {
     if (end === start || code > LAST_ASCII) {
       NAME.lastIndex = start;
       if (!NAME.test(input)) this.fail(`Expected ${expected}`);
+      const hashEnd = Math.min(NAME.lastIndex, start + MAX_SHARED_LENGTH);
+      for (; end < hashEnd; end++) hash = updateHash(hash, input.charCodeAt(end));
       end = NAME.lastIndex;
     }
     this.position = end;

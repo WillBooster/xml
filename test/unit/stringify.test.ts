@@ -60,6 +60,9 @@ test.each<[string, XmlNode]>([
   ['whitespace before the data', { type: 'processing-instruction', target: 'b', data: ' c' }],
   ['a processing instruction named xml', { type: 'processing-instruction', target: 'xml', data: '' }],
   ['a processing instruction with an invalid name', { type: 'processing-instruction', target: 'b?', data: '' }],
+  ['a missing text', { type: 'text' } as XmlNode],
+  ['a missing attribute value', element('b', { c: undefined as unknown as string })],
+  ['a missing comment', { type: 'comment' } as XmlNode],
   ['an unknown node', { type: 'unknown' } as unknown as XmlNode],
 ])('rejects %s', (_, node) => {
   expect(() => stringify(element('a', {}, [node]))).toThrow(TypeError);
