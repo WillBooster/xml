@@ -35,7 +35,9 @@ const CODE_POINT_LIMIT = 0x11_00_00;
 /** A power of 2, so that the bits of a hash are an index. */
 const CACHE_SIZE = 512;
 const MAX_SHARED_LENGTH = 64;
-const MAX_RETAINED_LENGTH = 4096;
+const SECTION_LENGTH = 4096;
+/** V8 copies slices of up to this length anyway. Longer ones take less memory as copies. */
+const MAX_SLICE_LENGTH = 12;
 const BYTE_ORDER_MARK = '\uFEFF';
 const NAME = new RegExp(NAME_PATTERN, 'uy');
 const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
@@ -78,12 +80,16 @@ export function parse(input: string): XmlDocument {
 class Parser {
   private readonly input: string;
   private position: number;
+  /** A copied part of the input. Short strings are slices of it, since a copy of each takes several times as long. */
+  private section: string;
+  private sectionStart = 0;
   /** Short strings by hash. Documents repeat most names and many values, so equal ones share one copy. */
   private readonly cache: (string | undefined)[] = [];
 
   constructor(input: string) {
     // A small input can itself be a slice of a large string.
-    this.input = input.length > MAX_RETAINED_LENGTH ? input : copyText(input);
+    this.input = input.length > SECTION_LENGTH ? input : copyText(input);
+    this.section = this.input.length > SECTION_LENGTH ? '' : this.input;
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
@@ -270,11 +276,11 @@ class Parser {
   /** Returns a part of the input, as the same string as before if it is short and was returned lately. */
   private share(start: number, end: number, hash: number): string {
     const length = end - start;
-    if (length > MAX_SHARED_LENGTH) return this.detach(this.input.slice(start, end));
+    if (length > MAX_SHARED_LENGTH) return this.copy(start, end);
     const index = (hash ^ (hash >>> 15)) & (CACHE_SIZE - 1);
     const cached = this.cache[index];
     if (cached?.length === length && this.input.startsWith(cached, start)) return cached;
-    return (this.cache[index] = this.detach(this.input.slice(start, end)));
+    return (this.cache[index] = this.copy(start, end));
   }
 
   /** Decodes the references in a part of the input and normalizes the text between them. */
@@ -379,9 +385,19 @@ class Parser {
     return this.share(start, end, hash);
   }
 
-  /** Copies a part of a large input. Parts of a small one may refer to it, since copying each takes more time. */
+  /** Returns a part of the input that keeps at most a section of it in memory. */
+  private copy(start: number, end: number): string {
+    if (end - start > MAX_SLICE_LENGTH) return this.detach(this.input.slice(start, end));
+    if (end > this.sectionStart + this.section.length) {
+      this.sectionStart = start;
+      this.section = copyText(this.input.slice(start, start + SECTION_LENGTH));
+    }
+    return this.section.slice(start - this.sectionStart, end - this.sectionStart);
+  }
+
+  /** Copies a part of a large input. Parts of a small one may refer to it. */
   private detach(text: string): string {
-    return this.input.length > MAX_RETAINED_LENGTH ? copyText(text) : text;
+    return this.input.length > SECTION_LENGTH ? copyText(text) : text;
   }
 
   /** Returns whether there was any whitespace. */

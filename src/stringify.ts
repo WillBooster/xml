@@ -37,6 +37,7 @@ export function stringify(tree: XmlDocument | XmlElement): string {
 }
 
 const MAX_BATCH_LENGTH = 4096;
+const MAX_REMEMBERED_NAMES = 512;
 
 class Writer {
   private output = '';
@@ -142,7 +143,7 @@ class Writer {
     if (this.validNames.has(name)) return;
     assertString(name);
     if (!WHOLE_NAME.test(name)) throw new TypeError(`${JSON.stringify(name)} is not an XML name.`);
-    this.validNames.add(name);
+    if (this.validNames.size < MAX_REMEMBERED_NAMES) this.validNames.add(name);
   }
 }
 
