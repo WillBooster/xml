@@ -14,7 +14,7 @@ test.each<[string, (size: number) => string]>([
   ['long names', (size) => `<${'a'.repeat(size * 10)}/>`],
   ['much whitespace', (size) => `<a${' '.repeat(size * 5)}b${'\t'.repeat(size * 5)}=""></a${'\n'.repeat(size * 5)}>`],
   ['an unclosed tag after many lines', (size) => `<a>${'\r\n'.repeat(size * 5)}<b`],
-  ['an unfinished reference', (size) => `<a>&${'b'.repeat(size * 10)}`],
+  ['an unfinished reference', (size) => `<a>&${'b'.repeat(size * 10)}</a>`],
   ['an unfinished numeric reference', (size) => `<a>&#${'1'.repeat(size * 10)}</a>`],
   ['an unfinished XML declaration', (size) => `<?xml${' '.repeat(size * 10)}`],
   ['many unclosed openings', (size) => `<a>${'<!-- <![CDATA[ <?b '.repeat(size)}`],

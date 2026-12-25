@@ -20,7 +20,7 @@ test('parse reads back the documents that stringify wrote', () => {
   }
 });
 
-test('parse reads what stringify wrote as fast-xml-parser does', () => {
+test('parse and fast-xml-parser read the same content', () => {
   const parser = new XMLParser({
     attributeNamePrefix: '',
     cdataPropName: '#cdata',
@@ -35,9 +35,8 @@ test('parse reads what stringify wrote as fast-xml-parser does', () => {
   });
   const random = createRandom(2);
   for (let i = 0; i < CASE_COUNT; i++) {
-    const root = createElement(random, 0, ['a', 'b', 'p:c', '_', '\u00E9'], false);
-    const xml = stringify(root);
-    expect(parser.parse(xml), xml).toEqual([toOracleNode(root)]);
+    const xml = stringify(createElement(random, 0, ['a', 'b', 'p:c', '_', '\u00E9'], false));
+    expect(parse(xml).children.map(toOracleNode), xml).toEqual(parser.parse(xml));
   }
 });
 
