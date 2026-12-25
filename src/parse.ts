@@ -1,5 +1,5 @@
 /* oxlint-disable unicorn/prefer-code-point -- All positions are in UTF-16 code units. */
-import { copyText } from './copyText.js';
+import { copyPart, copyText } from './copyText.js';
 import {
   DECLARATION_PATTERNS,
   describeCharacter,
@@ -36,10 +36,6 @@ const CODE_POINT_LIMIT = 0x11_00_00;
 const CACHE_SIZE = 512;
 const MAX_SHARED_LENGTH = 64;
 const SMALL_INPUT_LENGTH = 4096;
-/** What a short string can keep in memory in JavaScriptCore, where even the shortest slices are references. */
-const SECTION_LENGTH = 256;
-/** V8 copies slices of up to this length anyway. Longer ones take less memory as copies. */
-const MAX_SLICE_LENGTH = 12;
 const BYTE_ORDER_MARK = '\uFEFF';
 const NAME = new RegExp(NAME_PATTERN, 'uy');
 const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
@@ -82,16 +78,12 @@ export function parse(input: string): XmlDocument {
 class Parser {
   private readonly input: string;
   private position: number;
-  /** A copied part of the input. Short strings are slices of it, since a copy of each takes several times as long. */
-  private section: string;
-  private sectionStart = 0;
   /** Short strings by hash. Documents repeat most names and many values, so equal ones share one copy. */
   private readonly cache: (string | undefined)[] = [];
 
   constructor(input: string) {
     // A small input can itself be a slice of a large string.
     this.input = input.length > SMALL_INPUT_LENGTH ? input : copyText(input);
-    this.section = this.input.length > SMALL_INPUT_LENGTH ? '' : this.input;
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
@@ -387,17 +379,12 @@ class Parser {
     return this.share(start, end, hash);
   }
 
-  /** Returns a part of the input that keeps at most a section of it in memory. */
+  /** Returns a part of the input that does not keep a large input in memory. */
   private copy(start: number, end: number): string {
-    if (end - start > MAX_SLICE_LENGTH) return this.detach(this.input.slice(start, end));
-    if (end > this.sectionStart + this.section.length) {
-      this.sectionStart = start;
-      this.section = copyText(this.input.slice(start, start + SECTION_LENGTH));
-    }
-    return this.section.slice(start - this.sectionStart, end - this.sectionStart);
+    return this.input.length > SMALL_INPUT_LENGTH ? copyPart(this.input, start, end) : this.input.slice(start, end);
   }
 
-  /** Copies a part of a large input. Parts of a small one may refer to it. */
+  /** Does the same for a string that was made from a part of the input. */
   private detach(text: string): string {
     return this.input.length > SMALL_INPUT_LENGTH ? copyText(text) : text;
   }
