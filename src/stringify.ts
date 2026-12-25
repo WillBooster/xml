@@ -128,13 +128,14 @@ class Writer {
       this.write('"');
     }
 
-    if (children.every((child) => child.type === 'text' && child.value === '')) {
-      this.write('/>');
-      return;
+    let isOpen = false;
+    for (const child of children) {
+      if (child.type === 'text' && child.value === '') continue;
+      if (!isOpen) this.write('>');
+      isOpen = true;
+      this.writeNode(child, depth + 1);
     }
-    this.write('>');
-    for (const child of children) this.writeNode(child, depth + 1);
-    this.write(`</${name}>`);
+    this.write(isOpen ? `</${name}>` : '/>');
   }
 
   private assertName(name: string): void {
