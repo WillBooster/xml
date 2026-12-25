@@ -74,12 +74,15 @@ try {
 | `'comment'`                | `value`                          | `<!--value-->`      |
 | `'processing-instruction'` | `target`, `data`                 | `<?target data?>`   |
 
+- Comments are nodes wherever XML allows them, also before and after the root element. The whitespace and line breaks
+  around them are texts, so `stringify` writes every comment back at its place.
 - Nodes and attributes keep their order. `attributes` is a plain object that owns exactly the attributes. If names come
   from untrusted input, look them up with `Object.hasOwn` and set them with
   `element.attributes = { ...element.attributes, [name]: value }`, since `constructor` and `__proto__` are legal names.
 - Every value is a string. References such as `&amp;` and `&#10;` are decoded in texts and attributes.
 - As XML requires, line breaks become LF, and tabs and line breaks written as themselves in attributes become spaces.
 - A leading byte order mark is ignored.
+- Keeping a string of the tree keeps at most a few kilobytes of the input in memory, however large the input is.
 
 ### `parse(input)`
 

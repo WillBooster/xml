@@ -16,6 +16,49 @@ try {
   process.stdout.write(String(error instanceof XmlParseError));
 }
 `;
+// Reports the bytes per document that stay in use when only one string of each document is kept.
+const MEMORY_PROGRAM = `
+import { parse } from '@willbooster/xml';
+import { measureHeap } from 'HEAP_MODULE';
+const readers = {
+  name: (root) => root.name,
+  attributeName: (root) => Object.keys(root.attributes)[0],
+  attributeValue: (root) => Object.values(root.attributes)[0],
+  text: (root) => root.children[0].value,
+  decodedText: (root) => root.children[1].children[0].value,
+  longText: (root) => root.children[2].children[0].value,
+  cdata: (root) => root.children[3].value,
+  comment: (root) => root.children[4].value,
+  target: (root) => root.children[5].target,
+  data: (root) => root.children[5].data,
+  shortText: (root) => root.children[6].children[0].value,
+};
+const usage = {};
+for (const [name, read] of Object.entries(readers)) {
+  const kept = [];
+  const start = measureHeap();
+  for (let i = 0; i < 20; i++) {
+    // All contents differ, since equal ones could share a string that is not a slice.
+    const id = i + '-of-a-longer-text';
+    kept.push(read(parse(
+      '<name' + id + ' '.repeat(200_000) + 'key' + id + '="value' + id + '">text' + id + '<b>&lt;' + id + '</b><c>' +
+      id.repeat(9) + '</c><![CDATA[cdata' + id + ']]><!--comment' + id + '--><?target' + id + ' data' + id + '?><d>row-' + i +
+      '</d></name' + id + '>'
+    ).children[0]));
+  }
+  usage[name] = Math.round((measureHeap() - start) / kept.length);
+}
+const kept = [];
+const start = measureHeap();
+for (let i = 0; i < 20; i++) {
+  const message = '<a>short message ' + i + '</a>';
+  const batch = ' '.repeat(200_000) + message;
+  batch.charCodeAt(0);
+  kept.push(parse(batch.slice(-message.length)).children[0].children[0].value);
+}
+usage.sliceOfLargeString = Math.round((measureHeap() - start) / kept.length);
+process.stdout.write(JSON.stringify(usage));
+`;
 const PROGRAM_OUTPUT = '<a b="1">c</a>ctrue';
 
 beforeAll(() => {
@@ -40,6 +83,24 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   expect(run(runtime, ['main.mjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
 });
+
+test.each([
+  ['node', ['--expose-gc'], 'export const measureHeap = () => (gc(), process.memoryUsage().heapUsed);'],
+  [
+    'bun',
+    [],
+    `import * as jsc from 'bun:jsc'; export const measureHeap = () => (Bun.gc(true), jsc.heapStats().heapSize);`,
+  ],
+])(
+  'a string kept from a tree does not keep the input in memory in %s',
+  (runtime, args, heapModule) => {
+    fs.writeFileSync(path.join(consumerDirPath, 'heap.mjs'), heapModule);
+    fs.writeFileSync(path.join(consumerDirPath, 'memory.mjs'), MEMORY_PROGRAM.replace('HEAP_MODULE', './heap.mjs'));
+    const usage = JSON.parse(run(runtime, [...args, 'memory.mjs'], consumerDirPath)) as Record<string, number>;
+    expect(Object.entries(usage).filter(([, bytes]) => bytes > 50_000)).toEqual([]);
+  },
+  60_000
+);
 
 test('the published types tell nodes apart', () => {
   fs.writeFileSync(
