@@ -37,10 +37,12 @@ for (const [name, read] of Object.entries(readers)) {
   const kept = [];
   const start = measureHeap();
   for (let i = 0; i < 20; i++) {
-    const id = 'a' + i + '-of-a-longer-text';
+    // All contents differ, since equal ones could share a string that is not a slice.
+    const id = i + '-of-a-longer-text';
     kept.push(read(parse(
-      '<' + id + ' '.repeat(200_000) + id + '="' + id + '">' + id + '<b>&lt;' + id + '</b><c>' + id.repeat(9) + '</c>' +
-      '<![CDATA[' + id + ']]><!--' + id + '--><?' + id + ' ' + id + '?></' + id + '>'
+      '<name' + id + ' '.repeat(200_000) + 'key' + id + '="value' + id + '">text' + id + '<b>&lt;' + id + '</b><c>' +
+      id.repeat(9) + '</c><![CDATA[cdata' + id + ']]><!--comment' + id + '--><?target' + id + ' data' + id + '?></name' +
+      id + '>'
     ).children[0]));
   }
   usage[name] = Math.round((measureHeap() - start) / kept.length);

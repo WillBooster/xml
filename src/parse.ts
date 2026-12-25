@@ -22,20 +22,23 @@ const TAB = 9;
 const LINE_FEED = 10;
 const CARRIAGE_RETURN = 13;
 const SPACE = 32;
+const NUMBER_SIGN = 35;
 const AMPERSAND = 38;
 const HYPHEN = 45;
 const SLASH = 47;
 const DIGIT_NINE = 57;
 const LESS_THAN = 60;
 const GREATER_THAN = 62;
+const LOWERCASE_X = 120;
 const LAST_ASCII = 127;
+const CODE_POINT_LIMIT = 0x11_00_00;
 /** A power of 2, so that the bits of a hash are an index. */
 const CACHE_SIZE = 512;
 const MAX_SHARED_LENGTH = 64;
 const MAX_RETAINED_LENGTH = 4096;
 const BYTE_ORDER_MARK = '\uFEFF';
 const NAME = new RegExp(NAME_PATTERN, 'uy');
-const REFERENCE = new RegExp(`^&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|${NAME_PATTERN});$`, 'u');
+const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
 const PREDEFINED_ENTITIES = new Map([
   ['&amp;', '&'],
   ['&apos;', "'"],
@@ -282,23 +285,42 @@ class Parser {
       decoded += normalize(text.slice(position, ampersand));
       position = text.indexOf(';', ampersand) + 1;
       const reference = text.slice(ampersand, position);
-      decoded += PREDEFINED_ENTITIES.get(reference) ?? this.resolveReference(reference, start + ampersand);
+      decoded +=
+        reference.charCodeAt(1) === NUMBER_SIGN
+          ? this.resolveCharacter(reference, start + ampersand)
+          : (PREDEFINED_ENTITIES.get(reference) ?? this.failAtReference(reference, start + ampersand));
     }
     return this.detach(decoded + normalize(text.slice(position)));
   }
 
-  private resolveReference(reference: string, start: number): string {
-    const match = REFERENCE.exec(reference);
-    if (!match) this.fail('Expected &amp; instead of & or a complete reference', start);
-    const [, hexadecimal, decimal] = match;
-    const digits = hexadecimal ?? decimal;
-    if (digits === undefined) this.fail(`The entity ${reference} is not defined`, start);
-    const code = Number.parseInt(digits, hexadecimal === undefined ? 10 : 16);
-    const character = code <= 0x10_ff_ff ? String.fromCodePoint(code) : undefined;
+  /** Resolves `&#...;` or `&#x...;`. Some writers use it for every character outside ASCII, so it avoids patterns. */
+  private resolveCharacter(reference: string, start: number): string {
+    const isHexadecimal = reference.charCodeAt(2) === LOWERCASE_X;
+    const radix = isHexadecimal ? 16 : 10;
+    const firstDigit = isHexadecimal ? 3 : 2;
+    const end = reference.length - 1;
+    let code = 0;
+    for (let index = firstDigit; index < end; index++) {
+      const digit = digitOf(reference.charCodeAt(index));
+      if (digit >= radix) this.failAtReference(reference, start);
+      code = Math.min(code * radix + digit, CODE_POINT_LIMIT);
+    }
+    if (end <= firstDigit) this.failAtReference(reference, start);
+
+    const character = code < CODE_POINT_LIMIT ? String.fromCodePoint(code) : undefined;
     if (character === undefined || findForbiddenCharacter(character) !== -1) {
       this.fail('The character reference is to a character that is not allowed in XML', start);
     }
     return character;
+  }
+
+  private failAtReference(reference: string, start: number): never {
+    this.fail(
+      NAMED_REFERENCE.test(reference)
+        ? `The entity ${reference} is not defined`
+        : 'Expected &amp; instead of & or a complete reference',
+      start
+    );
   }
 
   private readCommentOrCdata(): XmlComment | XmlCdata {
@@ -412,6 +434,14 @@ function isWhitespace(code: number): boolean {
 
 function isAsciiNameStart(code: number): boolean {
   return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 58 || code === 95; // a-z, A-Z, :, _
+}
+
+/** Returns the value of a hexadecimal digit, or `Infinity` for another character. */
+function digitOf(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48; // 0-9
+  if (code >= 97 && code <= 102) return code - 87; // a-f
+  if (code >= 65 && code <= 70) return code - 55; // A-F
+  return Number.POSITIVE_INFINITY;
 }
 
 function updateHash(hash: number, code: number): number {
