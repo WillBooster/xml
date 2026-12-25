@@ -162,8 +162,12 @@ function writeDeclaration(declaration: XmlDeclaration): string {
 function escape(text: string, unsafe: RegExp, special: RegExp): string {
   assertString(text);
   if (!unsafe.test(text)) return text;
-  assertCharacters(text);
-  return text.replaceAll(special, (character) => ESCAPES[character] as string);
+  // What precedes the first match, which can be megabytes, needs no slower inspection.
+  const index = text.search(unsafe);
+  const rest = text.slice(index);
+  assertCharacters(rest);
+  const escapedRest = rest.replaceAll(special, (character) => ESCAPES[character] as string);
+  return escapedRest === rest ? text : text.slice(0, index) + escapedRest;
 }
 
 /** Nothing can be escaped in such a place, so what cannot be written as it is cannot be written at all. */
