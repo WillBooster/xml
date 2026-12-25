@@ -114,8 +114,9 @@ Some feeds and XHTML documents start with a `<!DOCTYPE`, or use HTML entities su
 Both throw `XmlParseError`. They are harmless inside a CDATA section. If you must read such input, choose one:
 
 - Treat the document as unreadable, as you do with other malformed input.
-- Replace the unsupported parts before parsing. This removes a declaration without an internal subset (`[...]`) if only
-  whitespace and the XML declaration precede it, and replaces `&nbsp;` except in CDATA sections and comments:
+- Replace the unsupported parts before parsing. This removes a declaration if only whitespace and the XML declaration
+  precede it and it has no square or angle brackets inside, as in an internal subset (`[...]`). It also replaces
+  `&nbsp;`, except in CDATA sections and comments:
 
   ```ts
   const input = xml
