@@ -1,3 +1,4 @@
+import { copyText } from './copyText.js';
 import {
   DECLARATION_PATTERNS,
   describeCharacter,
@@ -32,19 +33,17 @@ const ESCAPES: Record<string, string> = {
  * @throws {TypeError} if XML cannot represent the tree, or if elements are nested more than 1000 levels deep.
  */
 export function stringify(tree: XmlDocument | XmlElement): string {
-  return new Writer().write(tree);
+  return new Writer().writeTree(tree);
 }
 
-const MAX_PIECES = 1024;
-const MAX_PIECE_LENGTH = 4096;
+const MAX_BATCH_LENGTH = 4096;
 
 class Writer {
   private output = '';
-  /** Joined in batches, since a string built from many small additions takes many times the memory of its characters. */
-  private pieces: string[] = [];
+  private batch = '';
   private readonly validNames = new Set<string>();
 
-  write(tree: XmlDocument | XmlElement): string {
+  writeTree(tree: XmlDocument | XmlElement): string {
     if (tree.type === 'element') {
       this.writeNode(tree, 1);
       return this.flush();
@@ -52,7 +51,7 @@ class Writer {
 
     const rootCount = tree.children.filter(({ type }) => type === 'element').length;
     if (rootCount !== 1) throw new TypeError(`A document must have one root element, but there are ${rootCount}.`);
-    if (tree.declaration) this.pieces.push(writeDeclaration(tree.declaration));
+    if (tree.declaration) this.write(writeDeclaration(tree.declaration));
     for (const node of tree.children as XmlNode[]) {
       if (node.type === 'cdata' || (node.type === 'text' && /[^\t\n ]/.test(node.value))) {
         throw new TypeError('Only whitespace, comments, and processing instructions can surround the root element.');
@@ -62,39 +61,43 @@ class Writer {
     return this.flush();
   }
 
-  private writeValue(value: string): void {
-    if (value.length > MAX_PIECE_LENGTH) {
-      // Unlike a join, this lets the output share a large value, such as an embedded image, with the tree.
+  private write(piece: string): void {
+    if (piece.length > MAX_BATCH_LENGTH) {
+      // Without a copy, the output shares a large value, such as an embedded image, with the tree.
       this.flush();
-      this.output += value;
+      this.output += piece;
     } else {
-      this.pieces.push(value);
+      this.batch += piece;
+      if (this.batch.length > MAX_BATCH_LENGTH) this.flush();
     }
   }
 
   private flush(): string {
-    this.output += this.pieces.join('');
-    this.pieces = [];
+    this.output += copyText(this.batch);
+    this.batch = '';
     return this.output;
   }
 
   private writeNode(node: XmlNode, depth: number): void {
-    if (this.pieces.length > MAX_PIECES) this.flush();
     switch (node.type) {
       case 'element': {
         this.writeElement(node, depth);
         break;
       }
       case 'text': {
-        this.writeValue(escape(node.value, UNSAFE_IN_TEXT, SPECIAL_IN_TEXT));
+        this.write(escape(node.value, UNSAFE_IN_TEXT, SPECIAL_IN_TEXT));
         break;
       }
       case 'cdata': {
-        this.pieces.push(`<![CDATA[${assertVerbatim(node.value, /\]\]>/, 'a CDATA section')}]]>`);
+        this.write('<![CDATA[');
+        this.write(assertVerbatim(node.value, /\]\]>/, 'a CDATA section'));
+        this.write(']]>');
         break;
       }
       case 'comment': {
-        this.pieces.push(`<!--${assertVerbatim(node.value, /--|-$/, 'a comment')}-->`);
+        this.write('<!--');
+        this.write(assertVerbatim(node.value, /--|-$/, 'a comment'));
+        this.write('-->');
         break;
       }
       case 'processing-instruction': {
@@ -103,7 +106,9 @@ class Writer {
           throw new TypeError('The processing instruction target "xml" is reserved. Set `declaration` instead.');
         }
         const data = assertVerbatim(node.data, /^[\t\n ]|\?>/, 'a processing instruction');
-        this.pieces.push(`<?${node.target}${data && ' '}${data}?>`);
+        this.write(`<?${node.target}${data && ' '}`);
+        this.write(data);
+        this.write('?>');
         break;
       }
       default: {
@@ -115,21 +120,21 @@ class Writer {
   private writeElement({ attributes, children, name }: XmlElement, depth: number): void {
     if (depth > MAX_DEPTH) throw new TypeError(`Elements are nested more than ${MAX_DEPTH} levels deep.`);
     this.assertName(name);
-    this.pieces.push('<', name);
+    this.write(`<${name}`);
     for (const attributeName of Object.keys(attributes)) {
       this.assertName(attributeName);
-      this.pieces.push(' ', attributeName, '="');
-      this.writeValue(escape(attributes[attributeName] as string, UNSAFE_IN_ATTRIBUTE, SPECIAL_IN_ATTRIBUTE));
-      this.pieces.push('"');
+      this.write(` ${attributeName}="`);
+      this.write(escape(attributes[attributeName] as string, UNSAFE_IN_ATTRIBUTE, SPECIAL_IN_ATTRIBUTE));
+      this.write('"');
     }
 
     if (children.every((child) => child.type === 'text' && child.value === '')) {
-      this.pieces.push('/>');
+      this.write('/>');
       return;
     }
-    this.pieces.push('>');
+    this.write('>');
     for (const child of children) this.writeNode(child, depth + 1);
-    this.pieces.push('</', name, '>');
+    this.write(`</${name}>`);
   }
 
   private assertName(name: string): void {

@@ -1,4 +1,5 @@
 /* oxlint-disable unicorn/prefer-code-point -- All positions are in UTF-16 code units. */
+import { copyText } from './copyText.js';
 import {
   DECLARATION_PATTERNS,
   describeCharacter,
@@ -403,14 +404,6 @@ class Parser {
 
 function normalizeLineBreaks(text: string): string {
   return text.includes('\r') ? text.replaceAll(/\r\n?/g, '\n') : text;
-}
-
-/**
- * Engines represent a slice as a reference to the whole string, so a slice that a caller keeps would keep all of it in
- * memory. They copy the characters only when `join` has something to join.
- */
-function copyText(text: string): string {
-  return [text.charAt(0), text.slice(1)].join('');
 }
 
 function isWhitespace(code: number): boolean {
