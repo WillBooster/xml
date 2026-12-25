@@ -75,8 +75,8 @@ try {
 | `'processing-instruction'` | `target`, `data`                 | `<?target data?>`   |
 
 - Nodes and attributes keep their order. `attributes` is a plain object that owns exactly the attributes. If names come
-  from untrusted input, look them up with `Object.hasOwn` and set them with `Object.defineProperty`, since `constructor`
-  and `__proto__` are legal names.
+  from untrusted input, look them up with `Object.hasOwn` and set them with
+  `element.attributes = { ...element.attributes, [name]: value }`, since `constructor` and `__proto__` are legal names.
 - Every value is a string. References such as `&amp;` and `&#10;` are decoded in texts and attributes.
 - As XML requires, line breaks become LF, and tabs and line breaks written as themselves in attributes become spaces.
 - A leading byte order mark is ignored.
@@ -85,8 +85,8 @@ try {
 
 Returns the tree, or throws `XmlParseError`. Its `offset` starts from 0, and `line` and `column` from 1.
 
-The ESM and CommonJS builds have separate classes. To recognize an error that a dependency may have thrown from the other
-build, test `error instanceof Error && error.name === 'XmlParseError'`, and then cast it to `XmlParseError`.
+The ESM and CommonJS builds have separate classes, so `instanceof` recognizes only errors of the build it was imported
+from. Catch the error where you call `parse` rather than in a caller that may use the other build.
 
 ### `stringify(tree)`
 
