@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { XmlDocument, XmlNode } from '../../src/index.js';
-import { parse, stringify, XmlParseError } from '../../src/index.js';
+import { parse, XmlParseError } from '../../src/index.js';
 
 test('keeps everything in a document in its order', () => {
   const xml = `<?xml version="1.0" encoding='EUC-JP' standalone = "yes" ?>
@@ -68,19 +68,13 @@ test('turns literal whitespace in attributes into spaces, but not whitespace fro
   expect(readRoot('<a b=" 1\r\n2\t3\n&#10;&#9;&#13; "/>').attributes).toEqual({ b: ' 1 2 3 \n\t\r ' });
 });
 
-test('holds and accepts attributes named after members of Object.prototype', () => {
-  const { attributes } = readRoot('<a __proto__="1"/>');
-  // The type of `Object.prototype.constructor` would apply to the literal name.
-  const name: string = 'constructor';
-  expect(attributes[name]).toBeUndefined();
-  attributes[name] = '2';
+test('holds attributes named after members of Object.prototype in a plain object', () => {
+  const { attributes } = readRoot('<a __proto__="1" constructor="2"/>');
   expect(Object.entries(attributes)).toEqual([
     ['__proto__', '1'],
     ['constructor', '2'],
   ]);
-  const root = readRoot('<a/>');
-  root.attributes['__proto__'] = '1';
-  expect(stringify(root)).toBe('<a __proto__="1"/>');
+  expect(Object.getPrototypeOf(attributes)).toBe(Object.prototype);
   expect(() => parse('<a __proto__="1" __proto__="2"/>')).toThrow(XmlParseError);
 });
 

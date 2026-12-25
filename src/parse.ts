@@ -27,14 +27,6 @@ const PREDEFINED_ENTITIES = new Map([
   ['quot', '"'],
 ]);
 
-/**
- * Creates objects that inherit nothing: Object.prototype would drop `__proto__` on assignment and supply `constructor` to
- * every element. `Object.create(null)` does so too, but V8 stores such objects as hash tables, which made whole
- * trees 1.5 times as large.
- */
-const Attributes = function () {} as unknown as new () => Record<string, string>;
-Attributes.prototype = Object.create(null);
-
 /** Thrown when the input is not a well-formed XML document, has a document type declaration, or is nested too deeply. */
 export class XmlParseError extends Error {
   override readonly name = 'XmlParseError';
@@ -157,12 +149,24 @@ class Parser {
   private readStartTag(): XmlElement {
     this.position++;
     const name = this.readName('an element name');
-    const attributes = new Attributes();
+    // Frameworks and Workers RPC pass on only plain objects, so the prototype must stay Object.prototype.
+    const attributes: Record<string, string> = {};
     while (this.skipWhitespace() && !this.isAt('>') && !this.isAt('/>')) {
       const start = this.position;
       const attributeName = this.readName('an attribute name, > or />');
-      if (attributeName in attributes) this.fail(`The attribute ${attributeName} is duplicated`, start);
-      attributes[attributeName] = this.readAttributeValue();
+      if (Object.hasOwn(attributes, attributeName)) this.fail(`The attribute ${attributeName} is duplicated`, start);
+      const value = this.readAttributeValue();
+      if (attributeName === '__proto__') {
+        // Assignment would call the setter inherited from Object.prototype and lose the value.
+        Object.defineProperty(attributes, attributeName, {
+          configurable: true,
+          enumerable: true,
+          value,
+          writable: true,
+        });
+      } else {
+        attributes[attributeName] = value;
+      }
     }
     return { type: 'element', name, attributes, children: [] };
   }

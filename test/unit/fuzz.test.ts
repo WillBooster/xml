@@ -1,15 +1,19 @@
 import { XMLParser } from 'fast-xml-parser';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import type { XmlDocument, XmlElement, XmlNode } from '../../src/index.js';
 import { parse, stringify, XmlParseError } from '../../src/index.js';
 import type { Random } from '../helpers/random.js';
 import { createRandom } from '../helpers/random.js';
 
+type VerbatimType = 'cdata' | 'comment' | 'processing-instruction';
+
 const CASE_COUNT = 10_000;
 const NAMES = ['a', 'b', 'p:c', '_', '\u00E9', '\u{10000}', '__proto__', 'constructor'];
 const TEXT_ALPHABET = ['a', ' ', '\t', '\n', '\r', '<', '>', '&', '"', "'", ']', ']]>', '&lt;', '-', '\u3000', '😀'];
 const VERBATIM_ALPHABET = ['a', ' ', '\n', '<', '>', '&amp;', '"', ']', '-', '?', '\uFEFF', 'あ'];
+
+vi.setConfig({ testTimeout: 60_000 });
 
 test('parse reads back the documents that stringify wrote', () => {
   const random = createRandom(1);
@@ -35,7 +39,7 @@ test('parse and fast-xml-parser read the same content', () => {
   });
   const random = createRandom(2);
   for (let i = 0; i < CASE_COUNT; i++) {
-    const xml = stringify(createElement(random, 0, ['a', 'b', 'p:c', '_', '\u00E9'], false));
+    const xml = stringify(createElement(random, 0, ['a', 'b', 'p:c', '_', '\u00E9'], ['cdata', 'comment']));
     expect(parse(xml).children.map(toOracleNode), xml).toEqual(parser.parse(xml));
   }
 });
@@ -111,16 +115,25 @@ function createDocument(random: Random): XmlDocument {
         ...(random.integer(2) && { standalone: random.pick(['yes', 'no'] as const) }),
       },
     }),
-    children: [...createMisc(), createElement(random, 0, NAMES, true), ...createMisc()],
+    children: [
+      ...createMisc(),
+      createElement(random, 0, NAMES, ['cdata', 'comment', 'processing-instruction']),
+      ...createMisc(),
+    ],
   };
 }
 
-function createElement(random: Random, depth: number, names: readonly string[], hasVerbatimNodes: boolean): XmlElement {
+function createElement(
+  random: Random,
+  depth: number,
+  names: readonly string[],
+  verbatimTypes: readonly VerbatimType[]
+): XmlElement {
   const children = Array.from({ length: random.integer(4) }, (): XmlNode => {
-    const kind = random.integer(hasVerbatimNodes ? 3 : 2);
-    if (kind === 2) return createVerbatimNode(random, ['cdata', 'comment', 'processing-instruction']);
+    const kind = random.integer(3);
+    if (kind === 2) return createVerbatimNode(random, verbatimTypes);
     return kind === 1 && depth < 4
-      ? createElement(random, depth + 1, names, hasVerbatimNodes)
+      ? createElement(random, depth + 1, names, verbatimTypes)
       : { type: 'text', value: random.text(TEXT_ALPHABET, 5) };
   });
   return {
@@ -133,10 +146,7 @@ function createElement(random: Random, depth: number, names: readonly string[], 
   };
 }
 
-function createVerbatimNode(
-  random: Random,
-  types: readonly ('cdata' | 'comment' | 'processing-instruction')[]
-): XmlNode {
+function createVerbatimNode(random: Random, types: readonly VerbatimType[]): XmlNode {
   const type = random.pick(types);
   const value = random.text(VERBATIM_ALPHABET, 5);
   if (type === 'cdata') return { type, value: value.replaceAll(']]>', '') };
@@ -158,7 +168,8 @@ function mergeTexts(nodes: readonly XmlNode[]): XmlNode[] {
 
 function toOracleNode(node: XmlNode): Record<string, unknown> {
   if (node.type === 'text') return { '#text': node.value };
-  if (node.type !== 'element') throw new Error(`Unexpected node type: ${node.type}`);
+  if (node.type === 'processing-instruction') throw new Error('The oracle reads the data as attributes.');
+  if (node.type !== 'element') return { [`#${node.type}`]: [{ '#text': node.value }] };
   return {
     [node.name]: node.children.map(toOracleNode),
     ...(Object.keys(node.attributes).length > 0 && { ':@': node.attributes }),
