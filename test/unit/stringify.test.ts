@@ -6,6 +6,20 @@ import { parse, stringify } from '../../src/index.js';
 test.each([
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:a xmlns:p="urn:p" b="1"><c/> d <![CDATA[<]]><!--e--></p:a>\n',
   '<?style a?><a><?b?></a><!---->',
+  `<?xml version="1.0"?>
+<!-- after the declaration -->
+
+<!-- before the root element, <a> & "b" -->
+<a> <!-- after a start tag -->
+  <!-- above an element -->
+  <b>1</b> <!-- behind an element -->
+  <c><!-- alone --></c>
+  <d>2<!-- in text -->3</d>
+  <!-- before an end tag -->
+</a> <!-- behind the root element -->
+
+<!-- at the end -->
+`,
 ])('writes back %s', (xml) => {
   expect(stringify(parse(xml))).toBe(xml);
 });

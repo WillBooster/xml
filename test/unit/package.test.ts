@@ -16,6 +16,37 @@ try {
   process.stdout.write(String(error instanceof XmlParseError));
 }
 `;
+// Reports the bytes per document that stay in use when only one string of each document is kept.
+const MEMORY_PROGRAM = `
+import { parse } from '@willbooster/xml';
+import { measureHeap } from 'HEAP_MODULE';
+const readers = {
+  name: (root) => root.name,
+  attributeName: (root) => Object.keys(root.attributes)[0],
+  attributeValue: (root) => Object.values(root.attributes)[0],
+  text: (root) => root.children[0].value,
+  decodedText: (root) => root.children[1].children[0].value,
+  longText: (root) => root.children[2].children[0].value,
+  cdata: (root) => root.children[3].value,
+  comment: (root) => root.children[4].value,
+  target: (root) => root.children[5].target,
+  data: (root) => root.children[5].data,
+};
+const usage = {};
+for (const [name, read] of Object.entries(readers)) {
+  const kept = [];
+  const start = measureHeap();
+  for (let i = 0; i < 50; i++) {
+    const id = 'a' + i + '-of-a-longer-text';
+    kept.push(read(parse(
+      '<' + id + ' '.repeat(200_000) + id + '="' + id + '">' + id + '<b>&lt;' + id + '</b><c>' + id.repeat(9) + '</c>' +
+      '<![CDATA[' + id + ']]><!--' + id + '--><?' + id + ' ' + id + '?></' + id + '>'
+    ).children[0]));
+  }
+  usage[name] = Math.round((measureHeap() - start) / kept.length);
+}
+process.stdout.write(JSON.stringify(usage));
+`;
 const PROGRAM_OUTPUT = '<a b="1">c</a>ctrue';
 
 beforeAll(() => {
@@ -39,6 +70,20 @@ test.each(['node', 'bun'])('the published package runs in %s as ESM and CommonJS
   fs.writeFileSync(path.join(consumerDirPath, 'main.cjs'), `const ${names} = require('@willbooster/xml');${PROGRAM}`);
   expect(run(runtime, ['main.mjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
   expect(run(runtime, ['main.cjs'], consumerDirPath)).toBe(PROGRAM_OUTPUT);
+});
+
+test.each([
+  ['node', ['--expose-gc'], 'export const measureHeap = () => (gc(), process.memoryUsage().heapUsed);'],
+  [
+    'bun',
+    [],
+    `import * as jsc from 'bun:jsc'; export const measureHeap = () => (Bun.gc(true), jsc.heapStats().heapSize);`,
+  ],
+])('a string kept from a tree does not keep the input in memory in %s', (runtime, args, heapModule) => {
+  fs.writeFileSync(path.join(consumerDirPath, 'heap.mjs'), heapModule);
+  fs.writeFileSync(path.join(consumerDirPath, 'memory.mjs'), MEMORY_PROGRAM.replace('HEAP_MODULE', './heap.mjs'));
+  const usage = JSON.parse(run(runtime, [...args, 'memory.mjs'], consumerDirPath)) as Record<string, number>;
+  expect(Object.entries(usage).filter(([, bytes]) => bytes > 50_000)).toEqual([]);
 });
 
 test('the published types tell nodes apart', () => {

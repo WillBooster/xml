@@ -1,14 +1,20 @@
 import {
   DECLARATION_PATTERNS,
   describeCharacter,
-  FORBIDDEN_CHARACTER,
+  findForbiddenCharacter,
   MAX_DEPTH,
   NAME_PATTERN,
   RESERVED_TARGET,
+  SUSPICIOUS_CHARACTERS,
 } from './syntax.js';
 import type { XmlDeclaration, XmlDocument, XmlElement, XmlNode } from './tree.js';
 
 const WHOLE_NAME = new RegExp(`^${NAME_PATTERN}$`, 'u');
+const SPECIAL_IN_TEXT = /[&<>\r]/g;
+// A reader turns line breaks and tabs into spaces unless they are references.
+const SPECIAL_IN_ATTRIBUTE = /[&<>"\t\n\r]/g;
+const UNSAFE_IN_TEXT = new RegExp(`[&<>\\r${SUSPICIOUS_CHARACTERS}]`);
+const UNSAFE_IN_ATTRIBUTE = new RegExp(`[&<>"\\t\\n\\r${SUSPICIOUS_CHARACTERS}]`);
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -26,18 +32,88 @@ const ESCAPES: Record<string, string> = {
  * @throws {TypeError} if XML cannot represent the tree, or if elements are nested more than 1000 levels deep.
  */
 export function stringify(tree: XmlDocument | XmlElement): string {
-  if (tree.type === 'element') return writeNode(tree, 1);
+  return new Writer().write(tree);
+}
 
-  const rootCount = tree.children.filter(({ type }) => type === 'element').length;
-  if (rootCount !== 1) throw new TypeError(`A document must have one root element, but there are ${rootCount}.`);
-  let output = tree.declaration ? writeDeclaration(tree.declaration) : '';
-  for (const node of tree.children as XmlNode[]) {
-    if (node.type === 'cdata' || (node.type === 'text' && /[^\t\n ]/.test(node.value))) {
-      throw new TypeError('Only whitespace, comments, and processing instructions can surround the root element.');
+class Writer {
+  private output = '';
+  private readonly validNames = new Set<string>();
+
+  write(tree: XmlDocument | XmlElement): string {
+    if (tree.type === 'element') {
+      this.writeNode(tree, 1);
+      return this.output;
     }
-    output += writeNode(node, 1);
+
+    const rootCount = tree.children.filter(({ type }) => type === 'element').length;
+    if (rootCount !== 1) throw new TypeError(`A document must have one root element, but there are ${rootCount}.`);
+    if (tree.declaration) this.output = writeDeclaration(tree.declaration);
+    for (const node of tree.children as XmlNode[]) {
+      if (node.type === 'cdata' || (node.type === 'text' && /[^\t\n ]/.test(node.value))) {
+        throw new TypeError('Only whitespace, comments, and processing instructions can surround the root element.');
+      }
+      this.writeNode(node, 1);
+    }
+    return this.output;
   }
-  return output;
+
+  private writeNode(node: XmlNode, depth: number): void {
+    switch (node.type) {
+      case 'element': {
+        this.writeElement(node, depth);
+        break;
+      }
+      case 'text': {
+        this.output += UNSAFE_IN_TEXT.test(node.value) ? escape(node.value, SPECIAL_IN_TEXT) : node.value;
+        break;
+      }
+      case 'cdata': {
+        this.output += `<![CDATA[${assertVerbatim(node.value, /\]\]>/, 'a CDATA section')}]]>`;
+        break;
+      }
+      case 'comment': {
+        this.output += `<!--${assertVerbatim(node.value, /--|-$/, 'a comment')}-->`;
+        break;
+      }
+      case 'processing-instruction': {
+        this.assertName(node.target);
+        if (RESERVED_TARGET.test(node.target)) {
+          throw new TypeError('The processing instruction target "xml" is reserved. Set `declaration` instead.');
+        }
+        const data = assertVerbatim(node.data, /^[\t\n ]|\?>/, 'a processing instruction');
+        this.output += `<?${node.target}${data && ' '}${data}?>`;
+        break;
+      }
+      default: {
+        throw new TypeError(`Unknown node type: ${JSON.stringify((node as { type?: unknown }).type)}`);
+      }
+    }
+  }
+
+  private writeElement({ attributes, children, name }: XmlElement, depth: number): void {
+    if (depth > MAX_DEPTH) throw new TypeError(`Elements are nested more than ${MAX_DEPTH} levels deep.`);
+    this.assertName(name);
+    this.output += `<${name}`;
+    for (const attributeName of Object.keys(attributes)) {
+      this.assertName(attributeName);
+      const value = attributes[attributeName] as string;
+      this.output += ` ${attributeName}="${UNSAFE_IN_ATTRIBUTE.test(value) ? escape(value, SPECIAL_IN_ATTRIBUTE) : value}"`;
+    }
+
+    if (children.every((child) => child.type === 'text' && child.value === '')) {
+      this.output += '/>';
+      return;
+    }
+    this.output += '>';
+    for (const child of children) this.writeNode(child, depth + 1);
+    this.output += `</${name}>`;
+  }
+
+  private assertName(name: string): void {
+    if (this.validNames.has(name)) return;
+    if (!WHOLE_NAME.test(name)) throw new TypeError(`${JSON.stringify(name)} is not an XML name.`);
+    this.validNames.add(name);
+  }
 }
 
 function writeDeclaration(declaration: XmlDeclaration): string {
@@ -51,49 +127,6 @@ function writeDeclaration(declaration: XmlDeclaration): string {
     output += ` ${name}="${value}"`;
   }
   return `${output}?>`;
-}
-
-function writeNode(node: XmlNode, depth: number): string {
-  switch (node.type) {
-    case 'element': {
-      return writeElement(node, depth);
-    }
-    case 'text': {
-      return escape(node.value, /[&<>\r]/g);
-    }
-    case 'cdata': {
-      return `<![CDATA[${assertVerbatim(node.value, /\]\]>/, 'a CDATA section')}]]>`;
-    }
-    case 'comment': {
-      return `<!--${assertVerbatim(node.value, /--|-$/, 'a comment')}-->`;
-    }
-    case 'processing-instruction': {
-      assertName(node.target);
-      if (RESERVED_TARGET.test(node.target)) {
-        throw new TypeError('The processing instruction target "xml" is reserved. Set `declaration` instead.');
-      }
-      const data = assertVerbatim(node.data, /^[\t\n ]|\?>/, 'a processing instruction');
-      return `<?${node.target}${data && ' '}${data}?>`;
-    }
-    default: {
-      throw new TypeError(`Unknown node type: ${JSON.stringify((node as { type?: unknown }).type)}`);
-    }
-  }
-}
-
-function writeElement({ attributes, children, name }: XmlElement, depth: number): string {
-  if (depth > MAX_DEPTH) throw new TypeError(`Elements are nested more than ${MAX_DEPTH} levels deep.`);
-  assertName(name);
-  let output = `<${name}`;
-  for (const [attributeName, value] of Object.entries(attributes)) {
-    assertName(attributeName);
-    // A reader turns line breaks and tabs into spaces unless they are references.
-    output += ` ${attributeName}="${escape(value, /[&<>"\t\n\r]/g)}"`;
-  }
-
-  let content = '';
-  for (const child of children) content += writeNode(child, depth + 1);
-  return content ? `${output}>${content}</${name}>` : `${output}/>`;
 }
 
 function escape(text: string, special: RegExp): string {
@@ -110,10 +143,6 @@ function assertVerbatim(text: string, forbidden: RegExp, place: string): string 
 }
 
 function assertCharacters(text: string): void {
-  const index = text.search(FORBIDDEN_CHARACTER);
+  const index = findForbiddenCharacter(text);
   if (index !== -1) throw new TypeError(`The character ${describeCharacter(text, index)} is not allowed in XML.`);
-}
-
-function assertName(name: string): void {
-  if (!WHOLE_NAME.test(name)) throw new TypeError(`${JSON.stringify(name)} is not an XML name.`);
 }

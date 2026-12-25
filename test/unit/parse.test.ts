@@ -35,6 +35,16 @@ test('keeps everything in a document in its order', () => {
   });
 });
 
+test('reads thousands of different short names and values', () => {
+  const values = Array.from({ length: 5000 }, (_, i) => i.toString(36));
+  const { children } = readRoot(
+    `<r>${values.map((value) => `<_${value} b="${value}">${value}</_${value}>`).join('')}</r>`
+  );
+  expect(children).toEqual(
+    values.map((value) => ({ type: 'element', name: `_${value}`, attributes: { b: value }, children: [text(value)] }))
+  );
+});
+
 test('ignores a byte order mark before an XML declaration', () => {
   expect(parse('\uFEFF<?xml version="1.0"?><a/>').declaration).toEqual({ version: '1.0' });
 });

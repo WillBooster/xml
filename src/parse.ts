@@ -1,7 +1,8 @@
+/* oxlint-disable unicorn/prefer-code-point -- All positions are in UTF-16 code units. */
 import {
   DECLARATION_PATTERNS,
   describeCharacter,
-  FORBIDDEN_CHARACTER,
+  findForbiddenCharacter,
   MAX_DEPTH,
   NAME_PATTERN,
   RESERVED_TARGET,
@@ -12,19 +13,34 @@ import type {
   XmlDeclaration,
   XmlDocument,
   XmlElement,
+  XmlNode,
   XmlProcessingInstruction,
 } from './tree.js';
 
+const TAB = 9;
+const LINE_FEED = 10;
+const CARRIAGE_RETURN = 13;
+const SPACE = 32;
+const AMPERSAND = 38;
+const HYPHEN = 45;
+const SLASH = 47;
+const DIGIT_NINE = 57;
+const LESS_THAN = 60;
+const GREATER_THAN = 62;
+const LAST_ASCII = 127;
+/** A power of 2, so that the bits of a hash are an index. */
+const CACHE_SIZE = 512;
+const MAX_SHARED_LENGTH = 64;
+const MAX_RETAINED_LENGTH = 4096;
 const BYTE_ORDER_MARK = '\uFEFF';
 const NAME = new RegExp(NAME_PATTERN, 'uy');
-const WHITESPACE = /[\t\n\r ]*/y;
-const REFERENCE = new RegExp(`&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|(${NAME_PATTERN}));`, 'uy');
+const REFERENCE = new RegExp(`^&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|${NAME_PATTERN});$`, 'u');
 const PREDEFINED_ENTITIES = new Map([
-  ['amp', '&'],
-  ['apos', "'"],
-  ['gt', '>'],
-  ['lt', '<'],
-  ['quot', '"'],
+  ['&amp;', '&'],
+  ['&apos;', "'"],
+  ['&gt;', '>'],
+  ['&lt;', '<'],
+  ['&quot;', '"'],
 ]);
 
 /** Thrown when the input is not a well-formed XML document, has a document type declaration, or is nested too deeply. */
@@ -58,6 +74,8 @@ export function parse(input: string): XmlDocument {
 class Parser {
   private readonly input: string;
   private position: number;
+  /** Short strings by hash. Documents repeat most names and many values, so equal ones share one copy. */
+  private readonly cache: (string | undefined)[] = [];
 
   constructor(input: string) {
     this.input = input;
@@ -75,7 +93,10 @@ class Parser {
     while (this.position < this.input.length) {
       const start = this.position;
       if (this.skipWhitespace()) {
-        document.children.push({ type: 'text', value: normalizeLineBreaks(this.input.slice(start, this.position)) });
+        document.children.push({
+          type: 'text',
+          value: this.detach(normalizeLineBreaks(this.input.slice(start, this.position))),
+        });
       } else if (this.input[start] !== '<') {
         this.fail('Text is not allowed outside the root element');
       } else if (this.isAt('<!--')) {
@@ -96,7 +117,7 @@ class Parser {
   }
 
   private assertCharacters(): void {
-    const index = this.input.search(FORBIDDEN_CHARACTER);
+    const index = findForbiddenCharacter(this.input);
     if (index !== -1) this.fail(`The character ${describeCharacter(this.input, index)} is not allowed in XML`, index);
   }
 
@@ -110,8 +131,8 @@ class Parser {
         continue;
       }
       this.position += name.length;
-      const start = this.readLiteralStart();
-      const value = this.input.slice(start, this.position - 1);
+      const start = this.readLiteral();
+      const value = this.detach(this.input.slice(start, this.position - 1));
       if (!pattern.test(value)) this.fail(`The ${name} of the XML declaration is invalid`, start);
       values[name as keyof XmlDeclaration] = value;
       hasSeparator = this.skipWhitespace();
@@ -123,57 +144,61 @@ class Parser {
   private readElement(depth: number): XmlElement {
     const start = this.position;
     if (depth > MAX_DEPTH) this.fail(`Elements are nested more than ${MAX_DEPTH} levels deep`);
-    const element = this.readStartTag();
+    this.position++;
+    const name = this.readName('an element name');
+    const attributes = this.readAttributes();
     if (this.isAt('/>')) {
       this.position += 2;
-      return element;
+      return { type: 'element', name, attributes, children: [] };
     }
     this.expect('>', 'Expected an attribute, > or />');
 
+    const children: XmlNode[] = [];
     for (;;) {
       const end = this.input.indexOf('<', this.position);
-      if (end === -1) this.fail(`The element ${element.name} is not closed`, start);
-      if (end > this.position) element.children.push({ type: 'text', value: this.readText(end) });
+      if (end === -1) this.fail(`The element ${name} is not closed`, start);
+      if (end > this.position) children.push({ type: 'text', value: this.readText(end) });
 
       const next = this.input[end + 1];
       if (next === '/') {
-        this.readEndTag(element.name);
-        return element;
+        this.readEndTag(name);
+        // The copy leaves out the spare capacity that `push` reserves.
+        return { type: 'element', name, attributes, children: [...children] };
       }
-      if (next === '!') element.children.push(this.readCommentOrCdata());
-      else if (next === '?') element.children.push(this.readProcessingInstruction());
-      else element.children.push(this.readElement(depth + 1));
+      if (next === '!') children.push(this.readCommentOrCdata());
+      else if (next === '?') children.push(this.readProcessingInstruction());
+      else children.push(this.readElement(depth + 1));
     }
   }
 
-  private readStartTag(): XmlElement {
-    this.position++;
-    const name = this.readName('an element name');
+  private readAttributes(): Record<string, string> {
     // Frameworks and Workers RPC pass on only plain objects, so the prototype must stay Object.prototype.
     const attributes: Record<string, string> = {};
-    while (this.skipWhitespace() && !this.isAt('>') && !this.isAt('/>')) {
+    while (this.skipWhitespace()) {
+      const code = this.input.charCodeAt(this.position);
+      if (code === GREATER_THAN || code === SLASH) break;
       const start = this.position;
-      const attributeName = this.readName('an attribute name, > or />');
-      if (Object.hasOwn(attributes, attributeName)) this.fail(`The attribute ${attributeName} is duplicated`, start);
+      const name = this.readName('an attribute name, > or />');
+      if (Object.hasOwn(attributes, name)) this.fail(`The attribute ${name} is duplicated`, start);
       const value = this.readAttributeValue();
-      if (attributeName === '__proto__') {
+      if (name === '__proto__') {
         // Assignment would call the setter inherited from Object.prototype and lose the value.
-        Object.defineProperty(attributes, attributeName, {
-          configurable: true,
-          enumerable: true,
-          value,
-          writable: true,
-        });
+        Object.defineProperty(attributes, name, { configurable: true, enumerable: true, value, writable: true });
       } else {
-        attributes[attributeName] = value;
+        attributes[name] = value;
       }
     }
-    return { type: 'element', name, attributes, children: [] };
+    return attributes;
   }
 
   private readEndTag(name: string): void {
     const start = this.position;
     this.position += 2;
+    const end = this.position + name.length;
+    if (this.input.charCodeAt(end) === GREATER_THAN && this.isAt(name)) {
+      this.position = end + 1;
+      return;
+    }
     const actualName = this.readName('an element name');
     if (actualName !== name) this.fail(`Expected </${name}> but found </${actualName}>`, start);
     this.skipWhitespace();
@@ -181,16 +206,20 @@ class Parser {
   }
 
   private readAttributeValue(): string {
-    const start = this.readLiteralStart();
+    const start = this.readLiteral();
     const end = this.position - 1;
-    const lessThan = this.input.slice(start, end).indexOf('<');
+    const value = this.shareVerbatim(start, end, SPACE);
+    if (value !== undefined) return value;
+
+    const text = this.input.slice(start, end);
+    const lessThan = text.indexOf('<');
     if (lessThan !== -1) this.fail('Expected &lt; instead of < in an attribute value', start + lessThan);
     // Whitespace written as itself becomes spaces, unlike whitespace written as character references.
-    return this.decode(start, end, (text) => text.replaceAll(/\r\n|[\t\n\r]/g, ' '));
+    return this.decode(text, start, (part) => part.replaceAll(/\r\n|[\t\n\r]/g, ' '));
   }
 
   /** Reads `=` and a quoted literal, moves behind its closing quote, and returns the start of its content. */
-  private readLiteralStart(): number {
+  private readLiteral(): number {
     this.skipWhitespace();
     this.expect('=', 'Expected =');
     this.skipWhitespace();
@@ -203,40 +232,68 @@ class Parser {
 
   private readText(end: number): string {
     const start = this.position;
-    const cdataEnd = this.input.slice(start, end).indexOf(']]>');
-    if (cdataEnd !== -1) this.fail('Expected ]]&gt; instead of ]]> in text', start + cdataEnd);
     this.position = end;
-    return this.decode(start, end, normalizeLineBreaks);
+    const value = this.shareVerbatim(start, end, TAB);
+    if (value !== undefined) return value;
+
+    const text = this.input.slice(start, end);
+    const cdataEnd = text.indexOf(']]>');
+    if (cdataEnd !== -1) this.fail('Expected ]]&gt; instead of ]]> in text', start + cdataEnd);
+    return this.decode(text, start, normalizeLineBreaks);
+  }
+
+  /** Returns a part of the input if it is short and has nothing to decode, to normalize, or to reject. */
+  private shareVerbatim(start: number, end: number, minimumCode: number): string | undefined {
+    if (end - start > MAX_SHARED_LENGTH) return undefined;
+    let hash = 0;
+    for (let position = start; position < end; position++) {
+      const code = this.input.charCodeAt(position);
+      if (
+        code < minimumCode ||
+        code === CARRIAGE_RETURN ||
+        code === AMPERSAND ||
+        code === LESS_THAN ||
+        code === GREATER_THAN
+      ) {
+        return undefined;
+      }
+      hash = updateHash(hash, code);
+    }
+    return this.share(start, end, hash);
+  }
+
+  /** Returns a part of the input, as the same string as before if it is short and was returned lately. */
+  private share(start: number, end: number, hash: number): string {
+    const length = end - start;
+    if (length > MAX_SHARED_LENGTH) return this.detach(this.input.slice(start, end));
+    const index = (hash ^ (hash >>> 15)) & (CACHE_SIZE - 1);
+    const cached = this.cache[index];
+    if (cached?.length === length && this.input.startsWith(cached, start)) return cached;
+    return (this.cache[index] = this.detach(this.input.slice(start, end)));
   }
 
   /** Decodes the references in a part of the input and normalizes the text between them. */
-  private decode(start: number, end: number, normalize: (text: string) => string): string {
-    const text = this.input.slice(start, end);
-    let ampersand = text.indexOf('&');
-    if (ampersand === -1) return normalize(text);
-
+  private decode(text: string, start: number, normalize: (text: string) => string): string {
     let decoded = '';
     let position = 0;
-    while (ampersand !== -1) {
+    for (let ampersand = text.indexOf('&'); ampersand !== -1; ampersand = text.indexOf('&', position)) {
       decoded += normalize(text.slice(position, ampersand));
-      REFERENCE.lastIndex = ampersand;
-      const match = REFERENCE.exec(text);
-      if (!match) this.fail('Expected &amp; instead of & or a complete reference', start + ampersand);
-      decoded += this.resolveReference(match, start + ampersand);
-      position = REFERENCE.lastIndex;
-      ampersand = text.indexOf('&', position);
+      position = text.indexOf(';', ampersand) + 1;
+      const reference = text.slice(ampersand, position);
+      decoded += PREDEFINED_ENTITIES.get(reference) ?? this.resolveReference(reference, start + ampersand);
     }
-    return decoded + normalize(text.slice(position));
+    return this.detach(decoded + normalize(text.slice(position)));
   }
 
-  private resolveReference([reference, hexadecimal, decimal, name = '']: RegExpExecArray, start: number): string {
+  private resolveReference(reference: string, start: number): string {
+    const match = REFERENCE.exec(reference);
+    if (!match) this.fail('Expected &amp; instead of & or a complete reference', start);
+    const [, hexadecimal, decimal] = match;
     const digits = hexadecimal ?? decimal;
-    if (digits === undefined) {
-      return PREDEFINED_ENTITIES.get(name) ?? this.fail(`The entity ${reference} is not defined`, start);
-    }
+    if (digits === undefined) this.fail(`The entity ${reference} is not defined`, start);
     const code = Number.parseInt(digits, hexadecimal === undefined ? 10 : 16);
     const character = code <= 0x10_ff_ff ? String.fromCodePoint(code) : undefined;
-    if (character === undefined || FORBIDDEN_CHARACTER.test(character)) {
+    if (character === undefined || findForbiddenCharacter(character) !== -1) {
       this.fail('The character reference is to a character that is not allowed in XML', start);
     }
     return character;
@@ -248,7 +305,7 @@ class Parser {
     const start = this.position + '<![CDATA['.length;
     const end = this.findEnd(']]>', start, 'The CDATA section is not closed');
     this.position = end + 3;
-    return { type: 'cdata', value: normalizeLineBreaks(this.input.slice(start, end)) };
+    return { type: 'cdata', value: this.detach(normalizeLineBreaks(this.input.slice(start, end))) };
   }
 
   private readComment(): XmlComment {
@@ -256,7 +313,7 @@ class Parser {
     const end = this.findEnd('--', start, 'The comment is not closed');
     this.position = end;
     this.expect('-->', 'A comment cannot contain --');
-    return { type: 'comment', value: normalizeLineBreaks(this.input.slice(start, end)) };
+    return { type: 'comment', value: this.detach(normalizeLineBreaks(this.input.slice(start, end))) };
   }
 
   private readProcessingInstruction(): XmlProcessingInstruction {
@@ -269,25 +326,46 @@ class Parser {
     const hasData = this.skipWhitespace();
     const end = this.findEnd('?>', this.position, 'The processing instruction is not closed', start);
     if (!hasData && end !== this.position) this.fail('Expected whitespace or ?> after the target');
-    const data = normalizeLineBreaks(this.input.slice(this.position, end));
+    const data = this.detach(normalizeLineBreaks(this.input.slice(this.position, end)));
     this.position = end + 2;
     return { type: 'processing-instruction', target, data };
   }
 
   private readName(expected: string): string {
+    const { input } = this;
     const start = this.position;
-    NAME.lastIndex = start;
-    if (!NAME.test(this.input)) this.fail(`Expected ${expected}`);
-    this.position = NAME.lastIndex;
-    return this.input.slice(start, this.position);
+    let end = start;
+    let hash = 0;
+    let code = input.charCodeAt(end);
+    // The pattern alone would do, but it takes much longer than this loop for names in ASCII.
+    if (isAsciiNameStart(code)) {
+      do {
+        hash = updateHash(hash, code);
+        code = input.charCodeAt(++end);
+      } while (isAsciiNameStart(code) || (code >= HYPHEN && code <= DIGIT_NINE && code !== SLASH));
+    }
+    if (end === start || code > LAST_ASCII) {
+      NAME.lastIndex = start;
+      if (!NAME.test(input)) this.fail(`Expected ${expected}`);
+      end = NAME.lastIndex;
+    }
+    this.position = end;
+    return this.share(start, end, hash);
+  }
+
+  /**
+   * Without this, a string that a caller keeps from the tree would keep the whole input in memory, since engines
+   * represent slices as references to it. They copy the characters only when `join` has something to join. For a small
+   * input, the copies would take more time than the memory is worth.
+   */
+  private detach(text: string): string {
+    return this.input.length > MAX_RETAINED_LENGTH ? [text.charAt(0), text.slice(1)].join('') : text;
   }
 
   /** Returns whether there was any whitespace. */
   private skipWhitespace(): boolean {
     const start = this.position;
-    WHITESPACE.lastIndex = start;
-    WHITESPACE.test(this.input);
-    this.position = WHITESPACE.lastIndex;
+    while (isWhitespace(this.input.charCodeAt(this.position))) this.position++;
     return this.position > start;
   }
 
@@ -326,4 +404,16 @@ class Parser {
 
 function normalizeLineBreaks(text: string): string {
   return text.includes('\r') ? text.replaceAll(/\r\n?/g, '\n') : text;
+}
+
+function isWhitespace(code: number): boolean {
+  return code === SPACE || code === LINE_FEED || code === CARRIAGE_RETURN || code === TAB;
+}
+
+function isAsciiNameStart(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || code === 58 || code === 95; // a-z, A-Z, :, _
+}
+
+function updateHash(hash: number, code: number): number {
+  return Math.imul(hash, 31) + code;
 }
