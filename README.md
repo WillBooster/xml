@@ -82,7 +82,9 @@ try {
 
 ### `parse(input)`
 
-Returns the tree, or throws `XmlParseError`. Its `offset` starts from 0, and `line` and `column` from 1.
+Returns the tree, or throws `XmlParseError`. Its `offset` starts from 0, and `line` and `column` from 1. The ESM and CommonJS builds
+have separate classes, so to recognize an error that a dependency may have thrown from the other build, compare
+`error.name` with `'XmlParseError'` instead of using `instanceof`.
 
 ### `stringify(tree)`
 
