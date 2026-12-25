@@ -82,7 +82,7 @@ try {
 - Every value is a string. References such as `&amp;` and `&#10;` are decoded in texts and attributes.
 - As XML requires, line breaks become LF, and tabs and line breaks written as themselves in attributes become spaces.
 - A leading byte order mark is ignored.
-- Strings of the tree are copies, so keeping one of them does not keep a large input in memory.
+- Keeping a string of the tree keeps at most a few kilobytes of the input in memory, however large the input is.
 
 ### `parse(input)`
 

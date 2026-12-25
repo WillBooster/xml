@@ -78,7 +78,8 @@ class Parser {
   private readonly cache: (string | undefined)[] = [];
 
   constructor(input: string) {
-    this.input = input;
+    // A small input can itself be a slice of a large string.
+    this.input = input.length > MAX_RETAINED_LENGTH ? input : copyText(input);
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
@@ -353,13 +354,9 @@ class Parser {
     return this.share(start, end, hash);
   }
 
-  /**
-   * Without this, a string that a caller keeps from the tree would keep the whole input in memory, since engines
-   * represent slices as references to it. They copy the characters only when `join` has something to join. For a small
-   * input, the copies would take more time than the memory is worth.
-   */
+  /** Copies a part of a large input. Parts of a small one may refer to it, since copying each takes more time. */
   private detach(text: string): string {
-    return this.input.length > MAX_RETAINED_LENGTH ? [text.charAt(0), text.slice(1)].join('') : text;
+    return this.input.length > MAX_RETAINED_LENGTH ? copyText(text) : text;
   }
 
   /** Returns whether there was any whitespace. */
@@ -404,6 +401,14 @@ class Parser {
 
 function normalizeLineBreaks(text: string): string {
   return text.includes('\r') ? text.replaceAll(/\r\n?/g, '\n') : text;
+}
+
+/**
+ * Engines represent a slice as a reference to the whole string, so a slice that a caller keeps would keep all of it in
+ * memory. They copy the characters only when `join` has something to join.
+ */
+function copyText(text: string): string {
+  return [text.charAt(0), text.slice(1)].join('');
 }
 
 function isWhitespace(code: number): boolean {

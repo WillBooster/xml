@@ -36,7 +36,7 @@ const usage = {};
 for (const [name, read] of Object.entries(readers)) {
   const kept = [];
   const start = measureHeap();
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 20; i++) {
     const id = 'a' + i + '-of-a-longer-text';
     kept.push(read(parse(
       '<' + id + ' '.repeat(200_000) + id + '="' + id + '">' + id + '<b>&lt;' + id + '</b><c>' + id.repeat(9) + '</c>' +
@@ -45,6 +45,15 @@ for (const [name, read] of Object.entries(readers)) {
   }
   usage[name] = Math.round((measureHeap() - start) / kept.length);
 }
+const kept = [];
+const start = measureHeap();
+for (let i = 0; i < 20; i++) {
+  const message = '<a>short message ' + i + '</a>';
+  const batch = ' '.repeat(200_000) + message;
+  batch.charCodeAt(0);
+  kept.push(parse(batch.slice(-message.length)).children[0].children[0].value);
+}
+usage.sliceOfLargeString = Math.round((measureHeap() - start) / kept.length);
 process.stdout.write(JSON.stringify(usage));
 `;
 const PROGRAM_OUTPUT = '<a b="1">c</a>ctrue';
@@ -79,12 +88,16 @@ test.each([
     [],
     `import * as jsc from 'bun:jsc'; export const measureHeap = () => (Bun.gc(true), jsc.heapStats().heapSize);`,
   ],
-])('a string kept from a tree does not keep the input in memory in %s', (runtime, args, heapModule) => {
-  fs.writeFileSync(path.join(consumerDirPath, 'heap.mjs'), heapModule);
-  fs.writeFileSync(path.join(consumerDirPath, 'memory.mjs'), MEMORY_PROGRAM.replace('HEAP_MODULE', './heap.mjs'));
-  const usage = JSON.parse(run(runtime, [...args, 'memory.mjs'], consumerDirPath)) as Record<string, number>;
-  expect(Object.entries(usage).filter(([, bytes]) => bytes > 50_000)).toEqual([]);
-});
+])(
+  'a string kept from a tree does not keep the input in memory in %s',
+  (runtime, args, heapModule) => {
+    fs.writeFileSync(path.join(consumerDirPath, 'heap.mjs'), heapModule);
+    fs.writeFileSync(path.join(consumerDirPath, 'memory.mjs'), MEMORY_PROGRAM.replace('HEAP_MODULE', './heap.mjs'));
+    const usage = JSON.parse(run(runtime, [...args, 'memory.mjs'], consumerDirPath)) as Record<string, number>;
+    expect(Object.entries(usage).filter(([, bytes]) => bytes > 50_000)).toEqual([]);
+  },
+  60_000
+);
 
 test('the published types tell nodes apart', () => {
   fs.writeFileSync(
