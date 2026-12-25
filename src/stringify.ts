@@ -36,6 +36,7 @@ export function stringify(tree: XmlDocument | XmlElement): string {
 }
 
 const MAX_PIECES = 1024;
+const MAX_PIECE_LENGTH = 4096;
 
 class Writer {
   private output = '';
@@ -61,6 +62,16 @@ class Writer {
     return this.flush();
   }
 
+  private writeValue(value: string): void {
+    if (value.length > MAX_PIECE_LENGTH) {
+      // Unlike a join, this lets the output share a large value, such as an embedded image, with the tree.
+      this.flush();
+      this.output += value;
+    } else {
+      this.pieces.push(value);
+    }
+  }
+
   private flush(): string {
     this.output += this.pieces.join('');
     this.pieces = [];
@@ -75,7 +86,7 @@ class Writer {
         break;
       }
       case 'text': {
-        this.pieces.push(escape(node.value, UNSAFE_IN_TEXT, SPECIAL_IN_TEXT));
+        this.writeValue(escape(node.value, UNSAFE_IN_TEXT, SPECIAL_IN_TEXT));
         break;
       }
       case 'cdata': {
@@ -107,8 +118,9 @@ class Writer {
     this.pieces.push('<', name);
     for (const attributeName of Object.keys(attributes)) {
       this.assertName(attributeName);
-      const value = escape(attributes[attributeName] as string, UNSAFE_IN_ATTRIBUTE, SPECIAL_IN_ATTRIBUTE);
-      this.pieces.push(' ', attributeName, '="', value, '"');
+      this.pieces.push(' ', attributeName, '="');
+      this.writeValue(escape(attributes[attributeName] as string, UNSAFE_IN_ATTRIBUTE, SPECIAL_IN_ATTRIBUTE));
+      this.pieces.push('"');
     }
 
     if (children.every((child) => child.type === 'text' && child.value === '')) {
