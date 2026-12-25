@@ -35,7 +35,9 @@ const CODE_POINT_LIMIT = 0x11_00_00;
 /** A power of 2, so that the bits of a hash are an index. */
 const CACHE_SIZE = 512;
 const MAX_SHARED_LENGTH = 64;
-const SECTION_LENGTH = 4096;
+const SMALL_INPUT_LENGTH = 4096;
+/** What a short string can keep in memory in JavaScriptCore, where even the shortest slices are references. */
+const SECTION_LENGTH = 256;
 /** V8 copies slices of up to this length anyway. Longer ones take less memory as copies. */
 const MAX_SLICE_LENGTH = 12;
 const BYTE_ORDER_MARK = '\uFEFF';
@@ -88,8 +90,8 @@ class Parser {
 
   constructor(input: string) {
     // A small input can itself be a slice of a large string.
-    this.input = input.length > SECTION_LENGTH ? input : copyText(input);
-    this.section = this.input.length > SECTION_LENGTH ? '' : this.input;
+    this.input = input.length > SMALL_INPUT_LENGTH ? input : copyText(input);
+    this.section = this.input.length > SMALL_INPUT_LENGTH ? '' : this.input;
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   }
 
@@ -397,7 +399,7 @@ class Parser {
 
   /** Copies a part of a large input. Parts of a small one may refer to it. */
   private detach(text: string): string {
-    return this.input.length > SECTION_LENGTH ? copyText(text) : text;
+    return this.input.length > SMALL_INPUT_LENGTH ? copyText(text) : text;
   }
 
   /** Returns whether there was any whitespace. */
