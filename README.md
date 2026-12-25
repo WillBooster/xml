@@ -1,7 +1,150 @@
 # @willbooster/xml
 
+[![npm version](https://img.shields.io/npm/v/@willbooster/xml.svg)](https://www.npmjs.com/package/@willbooster/xml)
+[![license](https://img.shields.io/npm/l/@willbooster/xml.svg)](LICENSE)
 [![Test](https://github.com/WillBooster/xml/actions/workflows/test.yml/badge.svg)](https://github.com/WillBooster/xml/actions/workflows/test.yml)
 [![semantic-release](https://img.shields.io/badge/%20%20%F0%9F%93%A6%F0%9F%9A%80-semantic--release-e10079.svg)](https://github.com/semantic-release/semantic-release)
 [![wbfy](https://img.shields.io/badge/wbfy-22.14.3-1e90ff.svg)](https://github.com/WillBooster/shared/tree/main/packages/wbfy)
 
-Zero-dependency XML parser and stringifier written in TypeScript.
+Zero-dependency XML parser and stringifier written in TypeScript. It is synchronous, turns strings into an
+order-preserving tree and back, and runs in Node.js, Bun, browsers, and Cloudflare Workers.
+
+[fast-xml-parser](https://github.com/NaturalIntelligence/fast-xml-parser) is the established XML library for JavaScript,
+and we are grateful to its author, Amit Kumar Gupta, and its contributors. It covers far more than this package does, so
+choose it when you need more than the scope below. This package is written from scratch, contains no code from it, and is
+tested against it as an oracle and against the
+[W3C XML Conformance Test Suite](https://www.w3.org/XML/Test/). We thank the authors of that suite, among them James
+Clark, Sun Microsystems, OASIS/NIST, IBM, Fuji Xerox, and the University of Edinburgh. None of them endorses this
+package.
+
+## Support Scope
+
+This package maintains only what WillBooster uses:
+
+- Parsing follows [XML 1.0 (Fifth Edition)](https://www.w3.org/TR/xml/) and takes time linear in the input size.
+- Input that is not well-formed throws an error with its position. The parser never guesses.
+- Every `<!DOCTYPE` is an error, so entity expansion attacks and external entities are impossible. Documents that need
+  one, although valid XML, are [not supported](#doctype-and-html-entities).
+- Elements can be nested up to 1000 levels, so that recursive code can walk the tree. Deeper input is an error.
+- There are no runtime dependencies.
+
+Namespaces are not checked or resolved: names keep their prefixes as written, a colon can be anywhere in a name, and
+undeclared prefixes are accepted. Character encodings, HTML, XML 1.1, validation, XPath, streaming, and pretty-printing
+are out of scope.
+
+## Usage
+
+```sh
+npm install @willbooster/xml
+```
+
+```ts
+import { findChild, findChildren, getText, parse, stringify, XmlParseError } from '@willbooster/xml';
+
+const document = parse('<rss><channel><item id="1"><title>A &amp; B</title></item></channel></rss>');
+
+const items = findChildren(findChild(document, 'rss', 'channel'), 'item');
+items.map((item) => [item.attributes.id, getText(findChild(item, 'title'))]);
+// [['1', 'A & B']]
+
+for (const item of items) {
+  item.attributes.id = '2';
+  item.children.push({ type: 'element', name: 'link', attributes: {}, children: [{ type: 'text', value: '<' }] });
+}
+stringify(document);
+// '<rss><channel><item id="2"><title>A &amp; B</title><link>&lt;</link></item></channel></rss>'
+
+try {
+  parse('<a>\n<b></a>');
+} catch (error) {
+  if (error instanceof XmlParseError) console.error(error.line, error.column, error.offset); // 2 4 7
+}
+```
+
+### The tree
+
+`parse` returns an `XmlDocument`: `{ type: 'document', declaration?, children }`. `declaration` holds the `version`,
+`encoding`, and `standalone` of `<?xml ...?>`. `children` and the children of elements are nodes, told apart by `type`:
+
+| `type`                     | Other properties                 | Source              |
+| -------------------------- | -------------------------------- | ------------------- |
+| `'element'`                | `name`, `attributes`, `children` | `<name a="b">`      |
+| `'text'`                   | `value`                          | Text and whitespace |
+| `'cdata'`                  | `value`                          | `<![CDATA[value]]>` |
+| `'comment'`                | `value`                          | `<!--value-->`      |
+| `'processing-instruction'` | `target`, `data`                 | `<?target data?>`   |
+
+- Nodes and attributes keep their order. `attributes` is a plain object that owns exactly the attributes, whatever their
+  names are, including `__proto__`.
+- Every value is a string. References such as `&amp;` and `&#10;` are decoded in texts and attributes.
+- As XML requires, line breaks become LF, and tabs and line breaks written as themselves in attributes become spaces.
+- A leading byte order mark is ignored.
+
+### `parse(input)`
+
+Returns the tree, or throws `XmlParseError`. Its `offset` starts from 0, and `line` and `column` from 1.
+
+### `stringify(tree)`
+
+Writes an `XmlDocument`, or an `XmlElement` alone, without adding whitespace. `parse` reads an equal tree from the output,
+except that empty texts disappear and adjacent texts become one. It keeps the meaning of the parsed input, not its bytes:
+`<a></a>` becomes `<a/>`, for example.
+
+- Tabs and line breaks in attributes, and CR in texts, are written as references, since readers change them otherwise.
+- What XML cannot represent throws `TypeError`: control characters, invalid names, `]]>` in a CDATA section, `--` in a
+  comment, or a document without exactly one root element, for example.
+- The output is a string. Encode it as the declaration says, usually in UTF-8.
+
+### Finding elements
+
+The first argument is a document, an element, or `undefined`, which has no children.
+
+| Function                        | Result                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| `findChild(parent, ...path)`    | The element reached by the first child of each name, or `undefined`     |
+| `findChildren(parent, name)`    | The child elements of the name                                          |
+| `findDescendants(parent, name)` | The elements of the name at any depth, in document order                |
+| `getText(parent)`               | The joined texts and CDATA sections at any depth, with their whitespace |
+
+### DOCTYPE and HTML entities
+
+Some feeds and XHTML documents start with a `<!DOCTYPE`, or use HTML entities such as `&nbsp;`, which XML does not define.
+Both throw `XmlParseError`. They are harmless inside a CDATA section. If you must read such input, choose one:
+
+- Treat the document as unreadable, as you do with other malformed input.
+- Remove a declaration without an internal subset (`[...]`), and replace the entities you expect, before parsing. The
+  second line also changes CDATA sections, which makes no difference if they hold HTML:
+
+  ```ts
+  const input = xml.replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1').replaceAll('&nbsp;', '&#160;');
+  ```
+
+- Use fast-xml-parser, which can read internal subsets and HTML entities, or an HTML parser for HTML.
+
+## Migration from fast-xml-parser
+
+| fast-xml-parser                          | @willbooster/xml                                              |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| `new XMLParser({ preserveOrder: true })` | `parse(xml)`, with `{ type, ... }` nodes instead of name keys |
+| `parsed.a.b`                             | `findChild(document, 'a', 'b')`                               |
+| Arrays for repeated elements, `isArray`  | `findChildren(parent, name)`, which is always an array        |
+| `ignoreAttributes: false`, `@_id`        | `element.attributes.id`                                       |
+| `trimValues`                             | Always off: use `getText(element).trim()`                     |
+| `parseTagValue`, `parseAttributeValue`   | Always off: use `Number(...)` or a schema                     |
+| `htmlEntities`                           | Numeric references are always decoded, HTML entities never    |
+| `new XMLBuilder(...).build(tree)`        | `stringify(tree)`                                             |
+
+Documents that fast-xml-parser accepts although they are not well-formed throw here.
+
+## Development
+
+```sh
+mise install
+bun install --frozen-lockfile
+bun run test/ci-setup
+bun run verify
+bun run test
+```
+
+`test/ci-setup` downloads the W3C test suite. The terms of some of its parts forbid redistribution in another form, so it
+is neither in this repository nor in the npm package.
