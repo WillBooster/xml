@@ -31,6 +31,7 @@ const readers = {
   comment: (root) => root.children[4].value,
   target: (root) => root.children[5].target,
   data: (root) => root.children[5].data,
+  shortText: (root) => root.children[6].children[0].value,
 };
 const usage = {};
 for (const [name, read] of Object.entries(readers)) {
@@ -41,8 +42,8 @@ for (const [name, read] of Object.entries(readers)) {
     const id = i + '-of-a-longer-text';
     kept.push(read(parse(
       '<name' + id + ' '.repeat(200_000) + 'key' + id + '="value' + id + '">text' + id + '<b>&lt;' + id + '</b><c>' +
-      id.repeat(9) + '</c><![CDATA[cdata' + id + ']]><!--comment' + id + '--><?target' + id + ' data' + id + '?></name' +
-      id + '>'
+      id.repeat(9) + '</c><![CDATA[cdata' + id + ']]><!--comment' + id + '--><?target' + id + ' data' + id + '?><d>row-' + i +
+      '</d></name' + id + '>'
     ).children[0]));
   }
   usage[name] = Math.round((measureHeap() - start) / kept.length);
