@@ -74,8 +74,8 @@ try {
 | `'comment'`                | `value`                          | `<!--value-->`      |
 | `'processing-instruction'` | `target`, `data`                 | `<?target data?>`   |
 
-- Nodes and attributes keep their order. `attributes` is a plain object that owns exactly the attributes, whatever their
-  names are, including `__proto__`.
+- Nodes and attributes keep their order. `attributes` is an object that has exactly the attributes and inherits nothing, so any
+  name is safe to look up and assign, including `__proto__`. Use `Object.hasOwn(attributes, name)` instead of its methods.
 - Every value is a string. References such as `&amp;` and `&#10;` are decoded in texts and attributes.
 - As XML requires, line breaks become LF, and tabs and line breaks written as themselves in attributes become spaces.
 - A leading byte order mark is ignored.
@@ -112,14 +112,19 @@ Some feeds and XHTML documents start with a `<!DOCTYPE`, or use HTML entities su
 Both throw `XmlParseError`. They are harmless inside a CDATA section. If you must read such input, choose one:
 
 - Treat the document as unreadable, as you do with other malformed input.
-- Remove a declaration without an internal subset (`[...]`), and replace the entities you expect, before parsing. The
-  second line also changes CDATA sections, which makes no difference if they hold HTML:
+- Replace the unsupported parts before parsing. This removes a declaration without an internal subset (`[...]`) if only
+  whitespace and the XML declaration precede it, and replaces `&nbsp;` except in CDATA sections and comments:
 
   ```ts
-  const input = xml.replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1').replaceAll('&nbsp;', '&#160;');
+  const input = xml
+    .replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1')
+    .replaceAll(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|&nbsp;/g, (match) =>
+      match === '&nbsp;' ? '&#160;' : match
+    );
   ```
 
-- Use fast-xml-parser, which can read internal subsets and HTML entities, or an HTML parser for HTML.
+- Use fast-xml-parser for everything else, such as a comment before the declaration, internal subsets, and many HTML
+  entities, or an HTML parser for HTML.
 
 ## Migration from fast-xml-parser
 

@@ -16,7 +16,7 @@ test('parse reads back the documents that stringify wrote', () => {
   for (let i = 0; i < CASE_COUNT; i++) {
     const document = createDocument(random);
     const xml = stringify(document);
-    expect(parse(xml), xml).toStrictEqual(document);
+    expect(parse(xml), xml).toEqual(document);
   }
 });
 
@@ -85,7 +85,7 @@ test('parse throws only XmlParseError, and accepts only what it can write back',
       continue;
     }
     acceptedCount++;
-    expect(parse(stringify(document)), xml).toStrictEqual(document);
+    expect(parse(stringify(document)), xml).toEqual(document);
   }
   // Guards against a generator whose inputs are nearly all well-formed or nearly all malformed.
   expect(acceptedCount).toBeGreaterThan(CASE_COUNT);

@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
 import type { XmlDocument, XmlNode } from '../../src/index.js';
-import { parse, XmlParseError } from '../../src/index.js';
+import { parse, stringify, XmlParseError } from '../../src/index.js';
 
 test('keeps everything in a document in its order', () => {
   const xml = `<?xml version="1.0" encoding='EUC-JP' standalone = "yes" ?>
 <?style a="b" ?><!-- c --><a:r z="1" b='"'> x<b/>&amp;y<![CDATA[<&amp;>]]><!--d--><?p?><b></b >
 </a:r>
 `;
-  expect(parse(xml)).toStrictEqual<XmlDocument>({
+  expect(parse(xml)).toEqual<XmlDocument>({
     type: 'document',
     declaration: { version: '1.0', encoding: 'EUC-JP', standalone: 'yes' },
     children: [
@@ -36,7 +36,7 @@ test('keeps everything in a document in its order', () => {
 });
 
 test('ignores a byte order mark before an XML declaration', () => {
-  expect(parse('\uFEFF<?xml version="1.0"?><a/>').declaration).toStrictEqual({ version: '1.0' });
+  expect(parse('\uFEFF<?xml version="1.0"?><a/>').declaration).toEqual({ version: '1.0' });
 });
 
 test.each<[string, string, XmlNode[]]>([
@@ -61,20 +61,26 @@ test.each<[string, string, XmlNode[]]>([
     [{ type: 'processing-instruction', target: 'a', data: '?' }],
   ],
 ])('reads %s', (_, content, expected) => {
-  expect(readRoot(`<r>${content}</r>`).children).toStrictEqual(expected);
+  expect(readRoot(`<r>${content}</r>`).children).toEqual(expected);
 });
 
 test('turns literal whitespace in attributes into spaces, but not whitespace from references', () => {
-  expect(readRoot('<a b=" 1\r\n2\t3\n&#10;&#9;&#13; "/>').attributes).toStrictEqual({ b: ' 1 2 3 \n\t\r ' });
+  expect(readRoot('<a b=" 1\r\n2\t3\n&#10;&#9;&#13; "/>').attributes).toEqual({ b: ' 1 2 3 \n\t\r ' });
 });
 
-test('holds attributes named after members of Object.prototype', () => {
-  const { attributes } = readRoot('<a __proto__="1" constructor="2"/>');
+test('holds and accepts attributes named after members of Object.prototype', () => {
+  const { attributes } = readRoot('<a __proto__="1"/>');
+  // The type of `Object.prototype.constructor` would apply to the literal name.
+  const name: string = 'constructor';
+  expect(attributes[name]).toBeUndefined();
+  attributes[name] = '2';
   expect(Object.entries(attributes)).toEqual([
     ['__proto__', '1'],
     ['constructor', '2'],
   ]);
-  expect(Object.getPrototypeOf(attributes)).toBe(Object.prototype);
+  const root = readRoot('<a/>');
+  root.attributes['__proto__'] = '1';
+  expect(stringify(root)).toBe('<a __proto__="1"/>');
   expect(() => parse('<a __proto__="1" __proto__="2"/>')).toThrow(XmlParseError);
 });
 
