@@ -166,8 +166,16 @@ function escape(text: string, unsafe: RegExp, special: RegExp): string {
   if (index === -1) return text;
   const rest = text.slice(index);
   assertCharacters(rest);
-  const escapedRest = rest.replaceAll(special, (character) => ESCAPES[character] as string);
-  return escapedRest === rest ? text : text.slice(0, index) + escapedRest;
+  if (rest.search(special) === -1) return text;
+  let output = text.slice(0, index);
+  for (let start = 0; start < rest.length; start += MAX_BATCH_LENGTH) {
+    output += rest.slice(start, start + MAX_BATCH_LENGTH).replaceAll(special, escapeCharacter);
+  }
+  return output;
+}
+
+function escapeCharacter(character: string): string {
+  return ESCAPES[character] as string;
 }
 
 /** Nothing can be escaped in such a place, so what cannot be written as it is cannot be written at all. */

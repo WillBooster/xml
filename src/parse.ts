@@ -37,6 +37,7 @@ const CACHE_SIZE = 512;
 const MAX_SHARED_LENGTH = 64;
 const SMALL_INPUT_LENGTH = 4096;
 const BYTE_ORDER_MARK = '\uFEFF';
+const MAX_PARTS = 1024;
 const NAME = new RegExp(NAME_PATTERN, 'uy');
 const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
 const PREDEFINED_ENTITIES = new Map([
@@ -72,7 +73,12 @@ export class XmlParseError extends Error {
  * @throws {XmlParseError} if the input is not well-formed or has a document type declaration.
  */
 export function parse(input: string): XmlDocument {
-  return new Parser(input).readDocument();
+  try {
+    return new Parser(input).readDocument();
+  } finally {
+    // Engines can retain the last successful match's entire input via RegExp.input, even for a short slice.
+    if (input.length > SMALL_INPUT_LENGTH) /^$/.test('');
+  }
 }
 
 class Parser {
@@ -100,7 +106,7 @@ class Parser {
       if (this.skipWhitespace()) {
         document.children.push({
           type: 'text',
-          value: this.detach(normalizeLineBreaks(this.input.slice(start, this.position))),
+          value: this.decode(this.input.slice(start, this.position), start, 'verbatim'),
         });
       } else if (this.input[start] !== '<') {
         this.fail('Text is not allowed outside the root element');
@@ -137,7 +143,7 @@ class Parser {
       }
       this.position += name.length;
       const start = this.readLiteral();
-      const value = this.detach(this.input.slice(start, this.position - 1));
+      const value = this.copy(start, this.position - 1);
       if (!pattern.test(value)) this.fail(`The ${name} of the XML declaration is invalid`, start);
       values[name as keyof XmlDeclaration] = value;
       hasSeparator = this.skipWhitespace();
@@ -220,7 +226,7 @@ class Parser {
     const lessThan = text.indexOf('<');
     if (lessThan !== -1) this.fail('Expected &lt; instead of < in an attribute value', start + lessThan);
     // Whitespace written as itself becomes spaces, unlike whitespace written as character references.
-    return this.decode(text, start, (part) => part.replaceAll(/\r\n|[\t\n\r]/g, ' '));
+    return this.decode(text, start, 'attribute');
   }
 
   /** Reads `=` and a quoted literal, moves behind its closing quote, and returns the start of its content. */
@@ -244,7 +250,7 @@ class Parser {
     const text = this.input.slice(start, end);
     const cdataEnd = text.indexOf(']]>');
     if (cdataEnd !== -1) this.fail('Expected ]]&gt; instead of ]]> in text', start + cdataEnd);
-    return this.decode(text, start, normalizeLineBreaks);
+    return this.decode(text, start, 'text');
   }
 
   /** Returns a part of the input if it is short and has nothing to decode, to normalize, or to reject. */
@@ -277,39 +283,51 @@ class Parser {
     return (this.cache[index] = this.copy(start, end));
   }
 
-  /** Decodes the references in a part of the input and normalizes the text between them. */
-  private decode(text: string, start: number, normalize: (text: string) => string): string {
-    let decoded = '';
-    let position = 0;
-    for (let ampersand = text.indexOf('&'); ampersand !== -1; ampersand = text.indexOf('&', position)) {
-      decoded += normalize(text.slice(position, ampersand));
-      position = text.indexOf(';', ampersand) + 1;
-      const reference = text.slice(ampersand, position);
-      decoded +=
-        reference.charCodeAt(1) === NUMBER_SIGN
-          ? this.resolveCharacter(reference, start + ampersand)
-          : (PREDEFINED_ENTITIES.get(reference) ?? this.failAtReference(reference, start + ampersand));
+  private decode(text: string, start: number, kind: 'text' | 'attribute' | 'verbatim'): string {
+    const normalize = kind === 'attribute' ? attributeNormalizer(text) : normalizeLineBreaks;
+    let index = kind === 'verbatim' ? -1 : text.indexOf('&');
+    if (index === -1) {
+      const literal = normalize(text);
+      if (literal === text) return this.copy(start, start + text.length);
+      return this.input.length > SMALL_INPUT_LENGTH ? copyText(literal) : literal;
     }
-    return this.detach(decoded + normalize(text.slice(position)));
+
+    const parts: string[] = [];
+    let batches = '';
+    let position = 0;
+    do {
+      // Flush before a replacement so the final join never returns a lone slice of the input.
+      if (parts.length >= MAX_PARTS) {
+        batches += parts.join('');
+        parts.length = 0;
+      }
+      if (position < index) parts.push(normalize(text.slice(position, index)));
+      position = text.indexOf(';', index) + 1;
+      parts.push(this.resolveReference(text, index, position, start + index));
+      index = text.indexOf('&', position);
+    } while (index !== -1);
+    if (position < text.length) parts.push(normalize(text.slice(position)));
+    return batches + parts.join('');
   }
 
-  /** Resolves `&#...;` or `&#x...;`. Some writers use it for every character outside ASCII, so it avoids patterns. */
-  private resolveCharacter(reference: string, start: number): string {
-    const isHexadecimal = reference.charCodeAt(2) === LOWERCASE_X;
+  private resolveReference(text: string, index: number, end: number, offset: number): string {
+    if (text.charCodeAt(index + 1) !== NUMBER_SIGN) {
+      const reference = text.slice(index, end);
+      return PREDEFINED_ENTITIES.get(reference) ?? this.failAtReference(reference, offset);
+    }
+    const isHexadecimal = text.charCodeAt(index + 2) === LOWERCASE_X;
     const radix = isHexadecimal ? 16 : 10;
-    const firstDigit = isHexadecimal ? 3 : 2;
-    const end = reference.length - 1;
+    const firstDigit = index + (isHexadecimal ? 3 : 2);
+    if (firstDigit >= end - 1) this.failAtReference(text.slice(index, end), offset);
     let code = 0;
-    for (let index = firstDigit; index < end; index++) {
-      const digit = digitOf(reference.charCodeAt(index));
-      if (digit >= radix) this.failAtReference(reference, start);
+    for (let i = firstDigit; i < end - 1; i++) {
+      const digit = digitOf(text.charCodeAt(i));
+      if (digit >= radix) this.failAtReference(text.slice(index, end), offset);
       code = Math.min(code * radix + digit, CODE_POINT_LIMIT);
     }
-    if (end <= firstDigit) this.failAtReference(reference, start);
-
     const character = code < CODE_POINT_LIMIT ? String.fromCodePoint(code) : undefined;
     if (character === undefined || findForbiddenCharacter(character) !== -1) {
-      this.fail('The character reference is to a character that is not allowed in XML', start);
+      this.fail('The character reference is to a character that is not allowed in XML', offset);
     }
     return character;
   }
@@ -329,7 +347,7 @@ class Parser {
     const start = this.position + '<![CDATA['.length;
     const end = this.findEnd(']]>', start, 'The CDATA section is not closed');
     this.position = end + 3;
-    return { type: 'cdata', value: this.detach(normalizeLineBreaks(this.input.slice(start, end))) };
+    return { type: 'cdata', value: this.decode(this.input.slice(start, end), start, 'verbatim') };
   }
 
   private readComment(): XmlComment {
@@ -337,7 +355,7 @@ class Parser {
     const end = this.findEnd('--', start, 'The comment is not closed');
     this.position = end;
     this.expect('-->', 'A comment cannot contain --');
-    return { type: 'comment', value: this.detach(normalizeLineBreaks(this.input.slice(start, end))) };
+    return { type: 'comment', value: this.decode(this.input.slice(start, end), start, 'verbatim') };
   }
 
   private readProcessingInstruction(): XmlProcessingInstruction {
@@ -350,7 +368,7 @@ class Parser {
     const hasData = this.skipWhitespace();
     const end = this.findEnd('?>', this.position, 'The processing instruction is not closed', start);
     if (!hasData && end !== this.position) this.fail('Expected whitespace or ?> after the target');
-    const data = this.detach(normalizeLineBreaks(this.input.slice(this.position, end)));
+    const data = this.decode(this.input.slice(this.position, end), this.position, 'verbatim');
     this.position = end + 2;
     return { type: 'processing-instruction', target, data };
   }
@@ -382,11 +400,6 @@ class Parser {
   /** Returns a part of the input that does not keep a large input in memory. */
   private copy(start: number, end: number): string {
     return this.input.length > SMALL_INPUT_LENGTH ? copyPart(this.input, start, end) : this.input.slice(start, end);
-  }
-
-  /** Does the same for a string that was made from a part of the input. */
-  private detach(text: string): string {
-    return this.input.length > SMALL_INPUT_LENGTH ? copyText(text) : text;
   }
 
   /** Returns whether there was any whitespace. */
@@ -427,6 +440,14 @@ class Parser {
     }
     throw new XmlParseError(message, offset, line, offset - lineStart + 1);
   }
+}
+
+function attributeNormalizer(text: string): (part: string) => string {
+  return /[\t\n\r]/.test(text) ? normalizeAttribute : (part) => part;
+}
+
+function normalizeAttribute(text: string): string {
+  return text.replaceAll(/\r\n|[\t\n\r]/g, ' ');
 }
 
 function normalizeLineBreaks(text: string): string {
