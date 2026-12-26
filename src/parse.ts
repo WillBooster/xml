@@ -38,10 +38,6 @@ const MAX_SHARED_LENGTH = 64;
 const SMALL_INPUT_LENGTH = 4096;
 const BYTE_ORDER_MARK = '\uFEFF';
 const MAX_PARTS = 1024;
-const SPECIAL = {
-  text: /[&\r]/g,
-  attribute: /[&\t\n\r]/g,
-};
 const NAME = new RegExp(NAME_PATTERN, 'uy');
 const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
 const PREDEFINED_ENTITIES = new Map([
@@ -282,40 +278,31 @@ class Parser {
     return (this.cache[index] = this.copy(start, end));
   }
 
-  private decode(text: string, start: number, kind: keyof typeof SPECIAL | 'verbatim'): string {
-    if (kind !== 'verbatim' && text.includes('&')) return this.decodeReferences(text, start, kind);
-    if (kind !== 'attribute' && !text.includes('\r')) return this.copy(start, start + text.length);
-    const literal = kind === 'attribute' ? text.replaceAll(/\r\n|[\t\n\r]/g, ' ') : text.replaceAll(/\r\n?/g, '\n');
-    return this.input.length > SMALL_INPUT_LENGTH ? copyText(literal) : literal;
-  }
+  private decode(text: string, start: number, kind: 'text' | 'attribute' | 'verbatim'): string {
+    const normalize = kind === 'attribute' ? normalizeAttribute : normalizeLineBreaks;
+    // A successful regexp match on an input slice can keep the whole document alive through RegExp.input.
+    let index = kind === 'verbatim' ? -1 : text.indexOf('&');
+    if (index === -1) {
+      const literal = normalize(text);
+      if (literal === text) return this.copy(start, start + text.length);
+      return this.input.length > SMALL_INPUT_LENGTH ? copyText(literal) : literal;
+    }
 
-  private decodeReferences(text: string, start: number, kind: keyof typeof SPECIAL): string {
-    const special = SPECIAL[kind];
-    special.lastIndex = 0;
-    const whitespace = kind === 'attribute' ? ' ' : '\n';
     const parts: string[] = [];
     let batches = '';
     let position = 0;
-    while (special.test(text)) {
+    do {
       // Flush before a replacement so the final join never returns a lone slice of the input.
       if (parts.length >= MAX_PARTS) {
         batches += parts.join('');
         parts.length = 0;
       }
-      const index = special.lastIndex - 1;
-      if (position < index) parts.push(text.slice(position, index));
-      const code = text.charCodeAt(index);
-      if (code === AMPERSAND) {
-        position = text.indexOf(';', index) + 1;
-        parts.push(this.resolveReference(text, index, position, start + index));
-      } else {
-        position = index + 1;
-        if (code === CARRIAGE_RETURN && text.charCodeAt(position) === LINE_FEED) position++;
-        parts.push(whitespace);
-      }
-      special.lastIndex = position;
-    }
-    if (position < text.length) parts.push(text.slice(position));
+      if (position < index) parts.push(normalize(text.slice(position, index)));
+      position = text.indexOf(';', index) + 1;
+      parts.push(this.resolveReference(text, index, position, start + index));
+      index = text.indexOf('&', position);
+    } while (index !== -1);
+    if (position < text.length) parts.push(normalize(text.slice(position)));
     return batches + parts.join('');
   }
 
@@ -449,6 +436,14 @@ class Parser {
     }
     throw new XmlParseError(message, offset, line, offset - lineStart + 1);
   }
+}
+
+function normalizeAttribute(text: string): string {
+  return text.replaceAll(/\r\n|[\t\n\r]/g, ' ');
+}
+
+function normalizeLineBreaks(text: string): string {
+  return text.includes('\r') ? text.replaceAll(/\r\n?/g, '\n') : text;
 }
 
 function isWhitespace(code: number): boolean {
