@@ -135,13 +135,17 @@ Numeric references and the five predefined XML entities keep their meanings. Unk
 references, invalid mapped characters and any DOCTYPE still throw `XmlParseError`. Stringifying the
 result writes the characters or their XML escapes and loses the custom name.
 
-For a feed with a known, fixed DOCTYPE, strip that exact declaration only at the start of the
-document, after any XML declaration. For example, for a feed starting with `<!DOCTYPE rss>`:
+For a known producer that always sends the same prolog, match that exact prefix, including
+any XML declaration and whitespace. This example handles an optional BOM and two specific
+prefixes. A different XML declaration, spacing or line ending requires its own prefix.
 
 ```ts
-const prefix = '<!DOCTYPE rss>';
-const input = feed.startsWith(prefix) ? feed.slice(prefix.length) : feed;
-const rss = parseWithEntities(input, characters);
+const input = feed.startsWith('\uFEFF') ? feed.slice(1) : feed;
+const declaration = '<?xml version="1.0"?>\n';
+const prefix = input.startsWith(declaration) ? declaration : '';
+const doctype = '<!DOCTYPE rss>';
+const xml = input.startsWith(doctype, prefix.length) ? prefix + input.slice(prefix.length + doctype.length) : input;
+const rss = parseWithEntities(xml, characters);
 ```
 
 Do this only when the feed does not rely on DTD features such as default attributes.
