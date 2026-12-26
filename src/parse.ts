@@ -73,8 +73,20 @@ export class XmlParseError extends Error {
  * @throws {XmlParseError} if the input is not well-formed or has a document type declaration.
  */
 export function parse(input: string): XmlDocument {
+  return read(input);
+}
+
+/**
+ * Like parse, but also resolves named references from a caller-supplied map of names (without & and ;) to
+ * single XML characters. Predefined references take precedence. A referenced invalid value throws XmlParseError.
+ */
+export function parseWithEntities(input: string, entities: ReadonlyMap<string, string>): XmlDocument {
+  return read(input, entities);
+}
+
+function read(input: string, entities?: ReadonlyMap<string, string>): XmlDocument {
   try {
-    return new Parser(input).readDocument();
+    return new Parser(input, entities).readDocument();
   } finally {
     // Engines can retain the last successful match's entire input via RegExp.input, even for a short slice.
     if (input.length > SMALL_INPUT_LENGTH) /^$/.test('');
@@ -87,7 +99,10 @@ class Parser {
   /** Short strings by hash. Documents repeat most names and many values, so equal ones share one copy. */
   private readonly cache: (string | undefined)[] = [];
 
-  constructor(input: string) {
+  private readonly entities: ReadonlyMap<string, string> | undefined;
+
+  constructor(input: string, entities?: ReadonlyMap<string, string>) {
+    this.entities = entities;
     // A small input can itself be a slice of a large string.
     this.input = input.length > SMALL_INPUT_LENGTH ? input : copyText(input);
     this.position = input.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
@@ -312,8 +327,7 @@ class Parser {
 
   private resolveReference(text: string, index: number, end: number, offset: number): string {
     if (text.charCodeAt(index + 1) !== NUMBER_SIGN) {
-      const reference = text.slice(index, end);
-      return PREDEFINED_ENTITIES.get(reference) ?? this.failAtReference(reference, offset);
+      return this.resolveNamedReference(text.slice(index, end), offset);
     }
     const isHexadecimal = text.charCodeAt(index + 2) === LOWERCASE_X;
     const radix = isHexadecimal ? 16 : 10;
@@ -330,6 +344,18 @@ class Parser {
       this.fail('The character reference is to a character that is not allowed in XML', offset);
     }
     return character;
+  }
+
+  private resolveNamedReference(reference: string, offset: number): string {
+    const predefined = PREDEFINED_ENTITIES.get(reference);
+    if (predefined !== undefined) return predefined;
+    if (!this.entities || !NAMED_REFERENCE.test(reference)) this.failAtReference(reference, offset);
+    const value = this.entities.get(reference.slice(1, -1));
+    if (value === undefined) this.failAtReference(reference, offset);
+    if (typeof value !== 'string' || !/^.$/su.test(value) || findForbiddenCharacter(value) !== -1) {
+      this.fail(`The entity ${reference} must map to one XML character`, offset);
+    }
+    return value;
   }
 
   private failAtReference(reference: string, start: number): never {

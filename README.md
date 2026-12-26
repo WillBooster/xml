@@ -22,7 +22,7 @@ package.
 This package maintains only what WillBooster uses:
 
 - Parsing follows [XML 1.0 (Fifth Edition)](https://www.w3.org/TR/xml/) and takes time linear in the input size.
-- Input that is not well-formed throws an error with its position. The parser never guesses.
+- By default, input that is not well-formed throws an error with its position. The parser never guesses.
 - Every `<!DOCTYPE` is an error, so entity expansion attacks and external entities are impossible. Documents that need
   one, although valid XML, are [not supported](#doctype-and-html-entities).
 - Elements can be nested up to 1000 levels, so that recursive code can walk the tree. Deeper input is an error.
@@ -116,34 +116,37 @@ The first argument is a document, an element, or `undefined`, which has no child
 
 ### DOCTYPE and HTML entities
 
-Some feeds and XHTML documents start with a `<!DOCTYPE`, or use HTML entities such as `&nbsp;`, which XML does not define.
-Both throw `XmlParseError`. They are harmless inside a CDATA section. If you must read such input, choose one:
+By default, `parse` rejects both document type declarations and undefined entities such as `&nbsp;`.
+For feeds that use a known set of HTML character names, pass an explicit map to `parseWithEntities`:
 
-- Treat the document as unreadable, as you do with other malformed input.
-- Remove the declaration before parsing. This example does so if only whitespace and the XML declaration precede it and
-  it has no square or angle brackets inside, as in an internal subset (`[...]`):
+```ts
+import { parseWithEntities } from '@willbooster/xml';
 
-  ```ts
-  const input = xml.replace(/^(\uFEFF?<\?xml[^>]*\?>)?\s*<!DOCTYPE[^[\]<>]*>/, '$1');
-  ```
+const characters = new Map([
+  ['nbsp', '\u00a0'],
+  ['copy', '©'],
+]);
+const document = parseWithEntities('<title>A&nbsp;B</title>', characters);
+```
 
-- Replace the entities you expect before parsing, as in `xml.replaceAll('&nbsp;', '&#160;')`. This also changes CDATA
-  sections, comments, and processing instructions, so do it only if you accept that.
-- Use fast-xml-parser for everything else, such as a comment before the declaration, internal subsets, and many HTML
-  entities, or an HTML parser for HTML.
+Only text and attributes use the map. CDATA, comments and processing instructions stay literal.
+Each referenced name must map to one Unicode code point allowed in XML. Values are never parsed again.
+Numeric references and the five predefined XML entities keep their meanings. Unknown names, invalid
+references, invalid mapped characters and any DOCTYPE still throw `XmlParseError`. Stringifying the
+result writes the character or its XML escape and loses the custom name.
 
 ## Migration from fast-xml-parser
 
-| fast-xml-parser                          | @willbooster/xml                                              |
-| ---------------------------------------- | ------------------------------------------------------------- |
-| `new XMLParser({ preserveOrder: true })` | `parse(xml)`, with `{ type, ... }` nodes instead of name keys |
-| `parsed.a.b`                             | `findChild(document, 'a', 'b')`                               |
-| Arrays for repeated elements, `isArray`  | `findChildren(parent, name)`, which is always an array        |
-| `ignoreAttributes: false`, `@_id`        | `element.attributes.id`                                       |
-| `trimValues`                             | Always off: use `getText(element).trim()`                     |
-| `parseTagValue`, `parseAttributeValue`   | Always off: use `Number(...)` or a schema                     |
-| `htmlEntities`                           | Numeric references are always decoded, HTML entities never    |
-| `new XMLBuilder(...).build(tree)`        | `stringify(tree)`                                             |
+| fast-xml-parser                          | @willbooster/xml                                                                        |
+| ---------------------------------------- | --------------------------------------------------------------------------------------- |
+| `new XMLParser({ preserveOrder: true })` | `parse(xml)`, with `{ type, ... }` nodes instead of name keys                           |
+| `parsed.a.b`                             | `findChild(document, 'a', 'b')`                                                         |
+| Arrays for repeated elements, `isArray`  | `findChildren(parent, name)`, which is always an array                                  |
+| `ignoreAttributes: false`, `@_id`        | `element.attributes.id`                                                                 |
+| `trimValues`                             | Always off: use `getText(element).trim()`                                               |
+| `parseTagValue`, `parseAttributeValue`   | Always off: use `Number(...)` or a schema                                               |
+| `htmlEntities`                           | Numeric references are always decoded, supply named characters with `parseWithEntities` |
+| `new XMLBuilder(...).build(tree)`        | `stringify(tree)`                                                                       |
 
 Documents that fast-xml-parser accepts although they are not well-formed throw here.
 
