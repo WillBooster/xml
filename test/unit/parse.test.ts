@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import type { XmlDocument, XmlNode } from '../../src/index.js';
-import { parse, XmlParseError } from '../../src/index.js';
+import { parse, parseWithEntities, XmlParseError } from '../../src/index.js';
 
 test('keeps everything in a document in its order', () => {
   const xml = `<?xml version="1.0" encoding='EUC-JP' standalone = "yes" ?>
@@ -165,3 +165,36 @@ function readRoot(xml: string): Extract<XmlNode, { type: 'element' }> {
 function text(value: string): XmlNode {
   return { type: 'text', value };
 }
+
+test('resolves caller-defined characters only at named references in text and attributes', () => {
+  const entities = new Map([
+    ['nbsp', '\u00A0'],
+    ['star', '🌟'],
+    ['amp', '!'],
+    ['NotEqualTilde', '≂̸'],
+  ]);
+  expect(
+    parseWithEntities(
+      '<a x="&star;">&NotEqualTilde;&amp;nbsp;&nbsp;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>',
+      entities
+    )
+  ).toEqual(parse('<a x="🌟">≂̸&amp;nbsp;&#160;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>'));
+  expect(() => parse('<a>&nbsp;</a>')).toThrow(XmlParseError);
+  for (const input of ['<a>&other;</a>', '<a>&nbsp</a>', '<!DOCTYPE a><a/>']) {
+    expect(() => parseWithEntities(input, entities)).toThrow(XmlParseError);
+  }
+});
+
+test('a map cannot authorize malformed references or expand to arbitrary strings', () => {
+  for (const [name, value] of [
+    ['x', ''],
+    ['x', 'abc'],
+    ['x', 'a\0'],
+    ['x', '\0'],
+    ['x', '\uD800'],
+    ['1', 'a'],
+    ['#0', 'x'],
+  ] as const) {
+    expect(() => parseWithEntities(`<a>&${name};</a>`, new Map([[name, value]]))).toThrow(/line 1, column 4/);
+  }
+});
