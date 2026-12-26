@@ -24,6 +24,26 @@ test.each([
   expect(stringify(parse(xml))).toBe(xml);
 });
 
+test('keeps adjacent comments and literal references across normalized line breaks', () => {
+  const xml =
+    '<?xml version="1.0"?><!--a\r\nb--><!---->\r<r>left&amp;<!--&#13;--><!--&amp;-->' +
+    '<![CDATA[&amp;\r]]><?p &#10;\r\nx?>right</r><!--end-->';
+  const tree = parse(xml);
+  expect(stringify(tree)).toBe(xml.replaceAll(/\r\n?/g, '\n'));
+  expect(parse(stringify(tree))).toEqual(tree);
+});
+
+test('keeps literal and referenced whitespace distinct across large values', () => {
+  const source = 'a\r\n&#13;\t&#10;&amp;&#x1F642;'.repeat(4096);
+  const comment = '&amp;\r\n'.repeat(4096);
+  const root = element('a', { b: 'a \r \n&🙂'.repeat(4096) }, [
+    text('a\n\r\t\n&🙂'.repeat(4096)),
+    { type: 'comment', value: '&amp;\n'.repeat(4096) },
+  ]);
+  expect(parse(`<a b="${source}">${source}<!--${comment}--></a>`).children).toEqual([root]);
+  expect(parse(stringify(root)).children).toEqual([root]);
+});
+
 test('escapes what a reader would change or misread', () => {
   const root = element('a', { b: '\t\n\r"\'<>&' }, [{ type: 'text', value: '\t\n\r"\'<]]>&' }]);
   const xml = stringify(root);
@@ -56,6 +76,8 @@ test.each<[string, XmlNode]>([
   ['a control character in a CDATA section', { type: 'cdata', value: '\u0001' }],
   ['-- in a comment', { type: 'comment', value: 'a--b' }],
   ['- at the end of a comment', { type: 'comment', value: 'a-' }],
+  ['a carriage return in a comment', { type: 'comment', value: 'a\rb' }],
+  ['a control character in a comment', { type: 'comment', value: '\u0001' }],
   ['the end of a processing instruction', { type: 'processing-instruction', target: 'b', data: '?>' }],
   ['whitespace before the data', { type: 'processing-instruction', target: 'b', data: ' c' }],
   ['a processing instruction named xml', { type: 'processing-instruction', target: 'xml', data: '' }],
