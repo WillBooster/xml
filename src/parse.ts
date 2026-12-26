@@ -73,7 +73,12 @@ export class XmlParseError extends Error {
  * @throws {XmlParseError} if the input is not well-formed or has a document type declaration.
  */
 export function parse(input: string): XmlDocument {
-  return new Parser(input).readDocument();
+  try {
+    return new Parser(input).readDocument();
+  } finally {
+    // Engines can retain the last successful match's entire input via RegExp.input, even for a short slice.
+    if (input.length > SMALL_INPUT_LENGTH) /^$/.test('');
+  }
 }
 
 class Parser {
@@ -280,7 +285,6 @@ class Parser {
 
   private decode(text: string, start: number, kind: 'text' | 'attribute' | 'verbatim'): string {
     const normalize = kind === 'attribute' ? normalizeAttribute : normalizeLineBreaks;
-    // A successful regexp match on an input slice can keep the whole document alive through RegExp.input.
     let index = kind === 'verbatim' ? -1 : text.indexOf('&');
     if (index === -1) {
       const literal = normalize(text);
