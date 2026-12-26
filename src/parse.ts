@@ -78,7 +78,7 @@ export function parse(input: string): XmlDocument {
 
 /**
  * Like parse, but also resolves named references from a caller-supplied map of names (without & and ;) to
- * single XML characters. Predefined references take precedence. A referenced invalid value throws XmlParseError.
+ * one or two XML code points. Predefined references take precedence. A referenced invalid value throws XmlParseError.
  */
 export function parseWithEntities(input: string, entities: ReadonlyMap<string, string>): XmlDocument {
   return read(input, entities);
@@ -352,8 +352,8 @@ class Parser {
     if (!this.entities || !NAMED_REFERENCE.test(reference)) this.failAtReference(reference, offset);
     const value = this.entities.get(reference.slice(1, -1));
     if (value === undefined) this.failAtReference(reference, offset);
-    if (typeof value !== 'string' || !/^.$/su.test(value) || findForbiddenCharacter(value) !== -1) {
-      this.fail(`The entity ${reference} must map to one XML character`, offset);
+    if (typeof value !== 'string' || !/^.{1,2}$/su.test(value) || findForbiddenCharacter(value) !== -1) {
+      this.fail(`The entity ${reference} must map to one or two XML characters`, offset);
     }
     return value;
   }

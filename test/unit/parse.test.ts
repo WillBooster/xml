@@ -171,10 +171,14 @@ test('resolves caller-defined characters only at named references in text and at
     ['nbsp', '\u00A0'],
     ['star', '🌟'],
     ['amp', '!'],
+    ['NotEqualTilde', '≂̸'],
   ]);
   expect(
-    parseWithEntities('<a x="&star;">&amp;nbsp;&nbsp;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>', entities)
-  ).toEqual(parse('<a x="🌟">&amp;nbsp;&#160;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>'));
+    parseWithEntities(
+      '<a x="&star;">&NotEqualTilde;&amp;nbsp;&nbsp;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>',
+      entities
+    )
+  ).toEqual(parse('<a x="🌟">≂̸&amp;nbsp;&#160;<![CDATA[&nbsp;]]><!--&nbsp;--><?p &star;?></a>'));
   expect(() => parse('<a>&nbsp;</a>')).toThrow(XmlParseError);
   for (const input of ['<a>&other;</a>', '<a>&nbsp</a>', '<!DOCTYPE a><a/>']) {
     expect(() => parseWithEntities(input, entities)).toThrow(XmlParseError);
@@ -184,7 +188,8 @@ test('resolves caller-defined characters only at named references in text and at
 test('a map cannot authorize malformed references or expand to arbitrary strings', () => {
   for (const [name, value] of [
     ['x', ''],
-    ['x', '&amp;'],
+    ['x', 'abc'],
+    ['x', 'a\0'],
     ['x', '\0'],
     ['x', '\uD800'],
     ['1', 'a'],

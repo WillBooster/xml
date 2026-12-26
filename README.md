@@ -130,10 +130,22 @@ const document = parseWithEntities('<title>A&nbsp;B</title>', characters);
 ```
 
 Only text and attributes use the map. CDATA, comments and processing instructions stay literal.
-Each referenced name must map to one Unicode code point allowed in XML. Values are never parsed again.
+Each referenced name must map to one or two Unicode code points allowed in XML. Values are never parsed again.
 Numeric references and the five predefined XML entities keep their meanings. Unknown names, invalid
 references, invalid mapped characters and any DOCTYPE still throw `XmlParseError`. Stringifying the
-result writes the character or its XML escape and loses the custom name.
+result writes the characters or their XML escapes and loses the custom name.
+
+For a feed with a known, fixed DOCTYPE, strip that exact declaration only at the start of the
+document, after any XML declaration. For example, for a feed starting with `<!DOCTYPE rss>`:
+
+```ts
+const prefix = '<!DOCTYPE rss>';
+const input = feed.startsWith(prefix) ? feed.slice(prefix.length) : feed;
+const rss = parseWithEntities(input, characters);
+```
+
+Do this only when the feed does not rely on DTD features such as default attributes.
+Reject other declarations or use a parser with DTD support when an internal subset is needed.
 
 ## Migration from fast-xml-parser
 
@@ -148,7 +160,7 @@ result writes the character or its XML escape and loses the custom name.
 | `htmlEntities`                           | Numeric references are always decoded, supply named characters with `parseWithEntities` |
 | `new XMLBuilder(...).build(tree)`        | `stringify(tree)`                                                                       |
 
-Documents that fast-xml-parser accepts although they are not well-formed throw here.
+`parse` rejects malformed XML. `parseWithEntities` additionally accepts named references in its map.
 
 ## Development
 
