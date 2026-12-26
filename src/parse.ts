@@ -41,7 +41,6 @@ const MAX_PARTS = 1024;
 const SPECIAL = {
   text: /[&\r]/g,
   attribute: /[&\t\n\r]/g,
-  verbatim: /\r/g,
 };
 const NAME = new RegExp(NAME_PATTERN, 'uy');
 const NAMED_REFERENCE = new RegExp(`^&${NAME_PATTERN};$`, 'u');
@@ -283,16 +282,21 @@ class Parser {
     return (this.cache[index] = this.copy(start, end));
   }
 
-  private decode(text: string, start: number, kind: keyof typeof SPECIAL): string {
+  private decode(text: string, start: number, kind: keyof typeof SPECIAL | 'verbatim'): string {
+    if (kind !== 'verbatim' && text.includes('&')) return this.decodeReferences(text, start, kind);
+    if (kind !== 'attribute' && !text.includes('\r')) return this.copy(start, start + text.length);
+    const literal = kind === 'attribute' ? text.replaceAll(/\r\n|[\t\n\r]/g, ' ') : text.replaceAll(/\r\n?/g, '\n');
+    return this.input.length > SMALL_INPUT_LENGTH ? copyText(literal) : literal;
+  }
+
+  private decodeReferences(text: string, start: number, kind: keyof typeof SPECIAL): string {
     const special = SPECIAL[kind];
     special.lastIndex = 0;
-    if (!special.test(text)) return this.copy(start, start + text.length);
-
     const whitespace = kind === 'attribute' ? ' ' : '\n';
     const parts: string[] = [];
     let batches = '';
     let position = 0;
-    do {
+    while (special.test(text)) {
       // Flush before a replacement so the final join never returns a lone slice of the input.
       if (parts.length >= MAX_PARTS) {
         batches += parts.join('');
@@ -310,7 +314,7 @@ class Parser {
         parts.push(whitespace);
       }
       special.lastIndex = position;
-    } while (special.test(text));
+    }
     if (position < text.length) parts.push(text.slice(position));
     return batches + parts.join('');
   }
