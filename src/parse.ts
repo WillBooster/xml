@@ -284,7 +284,7 @@ class Parser {
   }
 
   private decode(text: string, start: number, kind: 'text' | 'attribute' | 'verbatim'): string {
-    const normalize = kind === 'attribute' ? normalizeAttribute : normalizeLineBreaks;
+    const normalize = kind === 'attribute' ? attributeNormalizer(text) : normalizeLineBreaks;
     let index = kind === 'verbatim' ? -1 : text.indexOf('&');
     if (index === -1) {
       const literal = normalize(text);
@@ -440,6 +440,10 @@ class Parser {
     }
     throw new XmlParseError(message, offset, line, offset - lineStart + 1);
   }
+}
+
+function attributeNormalizer(text: string): (part: string) => string {
+  return /[\t\n\r]/.test(text) ? normalizeAttribute : (part) => part;
 }
 
 function normalizeAttribute(text: string): string {
